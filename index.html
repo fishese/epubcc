@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#1c1915" />
     <title>繁字批量</title>
+    <link rel="icon" href="./icon-192.png" sizes="192x192" type="image/png" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="stylesheet" href="./src/style.css" />
   </head>
@@ -38,6 +40,7 @@
         <input id="files" type="file" accept=".txt,.epub,text/plain,application/epub+zip" multiple />
         <span class="drop-title">選擇多個 TXT 或 EPUB</span>
         <span class="drop-hint">或拖放到這個頁面的任何位置</span>
+        <span id="count" class="drop-count" hidden aria-live="polite"></span>
       </label>
       <div id="drop-shield" class="drop-shield" hidden aria-hidden="true">
         <div class="drop-shield-frame">

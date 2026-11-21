@@ -41,6 +41,7 @@ select { margin-left: 0.5rem; }
 }
 .drop-title { font-size: 1.25rem; }
 .drop-hint { color: #5c554c; }
+.drop-count { font-size: 1.15rem; }
 .drop-shield {
   position: fixed;
   inset: 0;

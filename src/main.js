@@ -4,6 +4,7 @@ import { epubToEpub, txtToEpub } from "./epub.js";
 
 const files = document.querySelector("#files");
 const drop = document.querySelector("#drop");
+const count = document.querySelector("#count");
 const shield = document.querySelector("#drop-shield");
 const go = document.querySelector("#go");
 const list = document.querySelector("#list");
@@ -12,7 +13,10 @@ const results = [];
 let dragHide = 0;
 
 files.addEventListener("change", () => {
-  go.disabled = files.files.length === 0;
+  const chosen = files.files.length;
+  go.disabled = chosen === 0;
+  count.hidden = chosen === 0;
+  count.textContent = chosen === 0 ? "" : `已加入 ${chosen} 個檔案`;
 });
 
 function draggingFiles(event) {
@@ -33,12 +37,41 @@ function hideDropTarget() {
   shield.hidden = true;
 }
 
-function droppedFiles(event) {
+function chooseFiles(list) {
   const transfer = new DataTransfer();
-  for (const file of event.dataTransfer.files) transfer.items.add(file);
+  for (const file of list) transfer.items.add(file);
   files.files = transfer.files;
   files.dispatchEvent(new Event("change"));
 }
+
+function droppedFiles(event) {
+  chooseFiles(event.dataTransfer.files);
+}
+
+async function loadSharedFiles() {
+  if (!window.caches) return;
+  const cache = await caches.open("epubcc-share");
+  const keys = (await cache.keys())
+    .filter((request) => new URL(request.url).pathname.includes("/shared-file/"))
+    .sort((a, b) => sharedIndex(a.url) - sharedIndex(b.url));
+  const chosen = [];
+  for (const request of keys) {
+    const response = await cache.match(request);
+    await cache.delete(request);
+    if (!response) continue;
+    const name = decodeURIComponent(new URL(request.url).pathname.split("/").pop() || "shared.txt");
+    chosen.push(new File([await response.blob()], name, { type: response.headers.get("Content-Type") || "application/octet-stream" }));
+  }
+  if (chosen.length) chooseFiles(chosen);
+}
+
+function sharedIndex(url) {
+  const match = new URL(url).pathname.match(/\/shared-file\/(\d+)\//);
+  return match ? Number(match[1]) : 0;
+}
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`);
+loadSharedFiles();
 
 window.addEventListener("dragenter", (event) => {
   if (!draggingFiles(event)) return;
