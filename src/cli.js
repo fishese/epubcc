@@ -27,6 +27,7 @@ export function parseArgs(argv) {
     scanAds: false,
     adsLibraryPath: DEFAULT_ADS_LIBRARY_PATH,
     useAdsLibrary: true,
+    batchSize: 50,
     force: false,
     skipEpub: false,
     yes: false,
@@ -45,6 +46,8 @@ export function parseArgs(argv) {
     else if (arg === "--no-ads-library") opts.useAdsLibrary = false;
     else if (arg === "--ads-library" && argv[i + 1]) opts.adsLibraryPath = path.resolve(argv[++i]);
     else if (arg.startsWith("--ads-library=")) opts.adsLibraryPath = path.resolve(arg.slice("--ads-library=".length));
+    else if (arg === "--batch-size" && argv[i + 1]) opts.batchSize = Math.max(0, Number(argv[++i]) || 0);
+    else if (arg.startsWith("--batch-size=")) opts.batchSize = Math.max(0, Number(arg.slice("--batch-size=".length)) || 0);
     else if (arg === "--force") opts.force = true;
     else if (arg === "--skip-epub") opts.skipEpub = true;
     else if (arg === "-y" || arg === "--yes") opts.yes = true;
@@ -77,6 +80,7 @@ export const HELP_TEXT = `用法：epubcc [選項] <檔案或資料夾...>
   --scan-ads                    先掃描 TXT 重複廣告／浮水印，經確認後才移除並存入字詞庫
   --ads-library <路徑>          指定已確認移除字詞庫 JSON 路徑（預設：ads-library.json）
   --no-ads-library              不使用也不寫入已確認移除字詞庫
+  --batch-size <數量>           每批處理的檔案上限，避免大型資料夾佔用過多記憶體（預設：50，0 為不分批）
   --skip-epub                   略過所有未標記的現有 EPUB，只轉 TXT
   --force                       強制重新轉換已含 epubcc 標記的 EPUB
   -y, --yes                     遇到未標記 EPUB 時不詢問直接轉換
@@ -453,86 +457,104 @@ export async function runCli(argv, io = {}) {
     }
   }
 
-  // Opt-in ad scanning for TXT files
-  let newlyConfirmedAds = [];
-  if (opts.scanAds) {
-    const txtEntries = workList.filter((e) => e.filePath.toLowerCase().endsWith(".txt"));
-    if (txtEntries.length > 0) {
-      newlyConfirmedAds = await selectAdsInteractive(txtEntries, savedAds, io, log, progress);
-      if (newlyConfirmedAds.length > 0) {
-        log(`將移除本次新確認的 ${newlyConfirmedAds.length} 項重複文字。`);
-        if (opts.useAdsLibrary && !opts.dryRun) {
-          const merged = await saveAdsLibrary(opts.adsLibraryPath, [...savedAds, ...newlyConfirmedAds]);
-          savedAds = merged;
-          log(`已更新字詞庫：${opts.adsLibraryPath}（共 ${merged.length} 項）`);
-        }
-      }
-    }
+  // Split large runs into manageable batches to keep memory bounded and save progress incrementally
+  const chunkSize = opts.batchSize > 0 ? opts.batchSize : workList.length || 1;
+  const batches = [];
+  for (let start = 0; start < workList.length; start += chunkSize) {
+    batches.push(workList.slice(start, start + chunkSize));
   }
-
-  const removeAds = [...new Set([...savedAds, ...newlyConfirmedAds])];
 
   let converted = 0;
   let errors = 0;
+  let globalIndex = 0;
   const totalWork = workList.length;
 
-  for (let i = 0; i < totalWork; i++) {
-    const entry = workList[i];
-    const targetPath = buildTargetPath(entry, opts);
-    const samePath = canonicalPath(entry.filePath) === canonicalPath(targetPath);
-
-    if (opts.dryRun) {
-      const delNote = opts.deleteSource ? (samePath ? "（原地覆蓋）" : "（完成後刪除來源）") : "";
-      log(`[預覽 ${i + 1}/${totalWork}] ${entry.filePath} -> ${targetPath}${delNote}`);
-      converted++;
-      continue;
+  for (let b = 0; b < batches.length; b++) {
+    const batch = batches[b];
+    if (batches.length > 1) {
+      log(`\n=== 第 ${b + 1}/${batches.length} 批（本批 ${batch.length} 個檔案，共 ${totalWork} 個） ===`);
     }
 
-    progress.update(`轉換中 [${i + 1}/${totalWork}] (${pct(i + 1, totalWork)}%)：${path.basename(entry.filePath)}`);
+    // Opt-in ad scanning per batch (reuses & updates saved ads-library.json across batches)
+    let newlyConfirmedAds = [];
+    if (opts.scanAds) {
+      const txtEntries = batch.filter((e) => e.filePath.toLowerCase().endsWith(".txt"));
+      if (txtEntries.length > 0) {
+        newlyConfirmedAds = await selectAdsInteractive(txtEntries, savedAds, io, log, progress);
+        if (newlyConfirmedAds.length > 0) {
+          log(`將移除本次新確認的 ${newlyConfirmedAds.length} 項重複文字。`);
+          if (opts.useAdsLibrary && !opts.dryRun) {
+            const merged = await saveAdsLibrary(opts.adsLibraryPath, [...savedAds, ...newlyConfirmedAds]);
+            savedAds = merged;
+            log(`已更新字詞庫：${opts.adsLibraryPath}（共 ${merged.length} 項）`);
+          }
+        }
+      }
+    }
 
-    try {
-      const raw = await fs.readFile(entry.filePath);
-      const isTxt = entry.filePath.toLowerCase().endsWith(".txt");
-      const convOptions = {
-        mode: opts.mode,
-        punct: opts.punct,
-        chapters: opts.chapters,
-        removeAds,
-      };
-      const result = isTxt
-        ? await txtToEpubWithInfo(path.basename(entry.filePath), raw, convOptions)
-        : await epubToEpubWithInfo(raw, convOptions);
+    const removeAds = [...new Set([...savedAds, ...newlyConfirmedAds])];
 
-      let finalTargetPath = targetPath;
+    for (let i = 0; i < batch.length; i++) {
+      globalIndex++;
+      const entry = batch[i];
+      const targetPath = buildTargetPath(entry, opts);
+      const samePath = canonicalPath(entry.filePath) === canonicalPath(targetPath);
+
+      if (opts.dryRun) {
+        const delNote = opts.deleteSource ? (samePath ? "（原地覆蓋）" : "（完成後刪除來源）") : "";
+        log(`[預覽 ${globalIndex}/${totalWork}] ${entry.filePath} -> ${targetPath}${delNote}`);
+        converted++;
+        continue;
+      }
+
+      progress.update(
+        `轉換中 [${globalIndex}/${totalWork}] (${pct(globalIndex, totalWork)}%)：${path.basename(entry.filePath)}`,
+      );
+
       try {
-        await atomicWriteFile(finalTargetPath, result.bytes);
-      } catch (writeErr) {
-        // If converted filename fails OS path validation, fall back to original filename stem
-        const fallbackName = `${path.basename(entry.filePath).replace(/\.(txt|epub)$/i, "")}.epub`;
-        const fallbackPath = path.join(path.dirname(targetPath), fallbackName);
-        if (canonicalPath(fallbackPath) !== canonicalPath(targetPath)) {
-          await atomicWriteFile(fallbackPath, result.bytes);
-          finalTargetPath = fallbackPath;
-        } else {
-          throw writeErr;
-        }
-      }
+        const raw = await fs.readFile(entry.filePath);
+        const isTxt = entry.filePath.toLowerCase().endsWith(".txt");
+        const convOptions = {
+          mode: opts.mode,
+          punct: opts.punct,
+          chapters: opts.chapters,
+          removeAds,
+        };
+        const result = isTxt
+          ? await txtToEpubWithInfo(path.basename(entry.filePath), raw, convOptions)
+          : await epubToEpubWithInfo(raw, convOptions);
 
-      const finalSamePath = canonicalPath(entry.filePath) === canonicalPath(finalTargetPath);
-      if (opts.deleteSource && !finalSamePath) {
-        const verifyStat = await fs.stat(finalTargetPath);
-        if (verifyStat.size > 0) {
-          await fs.unlink(entry.filePath);
+        let finalTargetPath = targetPath;
+        try {
+          await atomicWriteFile(finalTargetPath, result.bytes);
+        } catch (writeErr) {
+          // If converted filename fails OS path validation, fall back to original filename stem
+          const fallbackName = `${path.basename(entry.filePath).replace(/\.(txt|epub)$/i, "")}.epub`;
+          const fallbackPath = path.join(path.dirname(targetPath), fallbackName);
+          if (canonicalPath(fallbackPath) !== canonicalPath(targetPath)) {
+            await atomicWriteFile(fallbackPath, result.bytes);
+            finalTargetPath = fallbackPath;
+          } else {
+            throw writeErr;
+          }
         }
-      }
 
-      const info = isTxt ? `${result.encoding} · ${result.chapters} 章` : `${result.chapters} 章`;
-      progress.done(`[${i + 1}/${totalWork}] 完成：${finalTargetPath}（${info}）`);
-      converted++;
-    } catch (error) {
-      progress.done();
-      warn(`[${i + 1}/${totalWork}] 失敗：${entry.filePath} — ${error.message || error}`);
-      errors++;
+        const finalSamePath = canonicalPath(entry.filePath) === canonicalPath(finalTargetPath);
+        if (opts.deleteSource && !finalSamePath) {
+          const verifyStat = await fs.stat(finalTargetPath);
+          if (verifyStat.size > 0) {
+            await fs.unlink(entry.filePath);
+          }
+        }
+
+        const info = isTxt ? `${result.encoding} · ${result.chapters} 章` : `${result.chapters} 章`;
+        progress.done(`[${globalIndex}/${totalWork}] 完成：${finalTargetPath}（${info}）`);
+        converted++;
+      } catch (error) {
+        progress.done();
+        warn(`[${globalIndex}/${totalWork}] 失敗：${entry.filePath} — ${error.message || error}`);
+        errors++;
+      }
     }
   }
 

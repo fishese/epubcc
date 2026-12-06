@@ -13,6 +13,15 @@ const PURE_DECORATION_RE = /^[\s\p{P}\p{S}=~_*#-]+$/u;
 const STOP_CHARS = new Set(["\n", "\r", "。", "！", "？", "「", "」", "“", "”"]);
 const MAX_EXTEND = 30;
 const MAX_ANCHOR_SAMPLES = 200;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+// Detach V8 SlicedString references so storing a 20-char line or snippet never
+// pins an entire multi-megabyte novel string in the JS heap.
+function detachString(str) {
+  if (!str) return "";
+  return decoder.decode(encoder.encode(str));
+}
 
 function hasAdSignal(text) {
   DOMAIN_RE.lastIndex = 0;
@@ -45,16 +54,18 @@ function makeSnippet(text, index, length) {
 function upsertGlobal(map, text, kind, fileIndex, count, snippet) {
   let entry = map.get(text);
   if (!entry) {
+    const cleanText = detachString(text);
+    const cleanSnippet = snippet && snippet !== text ? detachString(snippet) : cleanText;
     entry = {
-      text,
+      text: cleanText,
       kind,
       totalCount: 0,
       fileCount: 0,
       perFileMax: 0,
       lastFileIndex: -1,
-      snippet: snippet || text,
+      snippet: cleanSnippet,
     };
-    map.set(text, entry);
+    map.set(cleanText, entry);
   }
   entry.totalCount += count;
   if (entry.lastFileIndex !== fileIndex) {
@@ -62,7 +73,7 @@ function upsertGlobal(map, text, kind, fileIndex, count, snippet) {
     entry.lastFileIndex = fileIndex;
   }
   if (count > entry.perFileMax) entry.perFileMax = count;
-  if (!entry.snippet && snippet) entry.snippet = snippet;
+  if (!entry.snippet && snippet) entry.snippet = detachString(snippet);
 }
 
 /**
@@ -80,7 +91,7 @@ export function createAdScanner() {
   // Bounded to prevent unbounded growth on giant libraries.
   const seenOnceLines = new Map(); // text -> { fileIndex, count }
   const seenOnceBrackets = new Map(); // text -> { fileIndex, count, snippet }
-  const MAX_SEEN_ONCE = 150000;
+  const MAX_SEEN_ONCE = 50000;
 
   // Streaming URL/domain anchor context samples (stores only ±30 chars, never full file text)
   const anchorGroups = new Map(); // normalizedToken -> { totalCount, fileCount, lastFileIndex, samples: Array }
@@ -131,7 +142,7 @@ export function createAdScanner() {
       }
       // Track boundary lines and short lines for cross-batch boilerplate detection
       if ((info.boundary || line.length <= 80) && seenOnceLines.size < MAX_SEEN_ONCE) {
-        seenOnceLines.set(line, { fileIndex: idx, count: info.count });
+        seenOnceLines.set(detachString(line), { fileIndex: idx, count: info.count });
       }
     }
 
@@ -167,7 +178,11 @@ export function createAdScanner() {
         continue;
       }
       if (seenOnceBrackets.size < MAX_SEEN_ONCE) {
-        seenOnceBrackets.set(span, { fileIndex: idx, count: info.count, snippet: info.snippet });
+        seenOnceBrackets.set(detachString(span), {
+          fileIndex: idx,
+          count: info.count,
+          snippet: detachString(info.snippet),
+        });
       }
     }
 
@@ -176,7 +191,7 @@ export function createAdScanner() {
     while ((m = DOMAIN_RE.exec(text))) {
       const token = m[0].replace(/[.,;:!?)\]）】》」』]+$/, "");
       if (token.length < 4) continue;
-      const key = token.toLowerCase();
+      const key = detachString(token.toLowerCase());
       let group = anchorGroups.get(key);
       if (!group) {
         group = { totalCount: 0, fileCount: 0, lastFileIndex: -1, samples: [] };
@@ -191,10 +206,10 @@ export function createAdScanner() {
         const leftStart = Math.max(0, m.index - MAX_EXTEND);
         const rightEnd = Math.min(text.length, m.index + token.length + MAX_EXTEND);
         group.samples.push({
-          left: text.slice(leftStart, m.index),
-          token,
-          right: text.slice(m.index + token.length, rightEnd),
-          snippet: makeSnippet(text, m.index, token.length),
+          left: detachString(text.slice(leftStart, m.index)),
+          token: detachString(token),
+          right: detachString(text.slice(m.index + token.length, rightEnd)),
+          snippet: detachString(makeSnippet(text, m.index, token.length)),
         });
       }
     }

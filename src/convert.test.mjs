@@ -355,6 +355,20 @@ test("CLI saves confirmed ad phrases to JSON library, reports scan progress, and
     const c1 = await zip.file("OEBPS/c1.xhtml").async("string");
     assert.equal(c1.includes("www.site.com"), false);
     assert.match(c1, /新章節正文/);
+
+    // Verify --batch-size splits work into smaller batches cleanly
+    for (let i = 3; i <= 5; i++) {
+      await fs.writeFile(path.join(tmpRoot, `book${i}.txt`), `第一章 测试${i}\n内容`, "utf8");
+    }
+    const batchLogs = [];
+    const run3 = await runCli(
+      [tmpRoot, "--batch-size", "2", "--ads-library", libPath],
+      { log: (m) => batchLogs.push(m), warn: () => {} },
+    );
+    assert.equal(run3.exitCode, 0);
+    assert.equal(run3.converted, 5);
+    assert.ok(batchLogs.some((m) => m.includes("第 1/3 批")));
+    assert.ok(batchLogs.some((m) => m.includes("第 3/3 批")));
   } finally {
     await fs.rm(tmpRoot, { recursive: true, force: true });
   }
