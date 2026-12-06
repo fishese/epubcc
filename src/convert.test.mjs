@@ -312,3 +312,47 @@ test("CLI converts recursively with Chinese paths, renames subfolders, safely de
     await fs.rm(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test("CLI saves confirmed ad phrases to JSON library, reports scan progress, and reuses saved phrases", async () => {
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "epubcc-adslib-"));
+  const libPath = path.join(tmpRoot, "ads-library.json");
+  try {
+    await fs.writeFile(
+      path.join(tmpRoot, "book1.txt"),
+      "第一章 开始\n正文站名 www.site.com继续。\n另一段站名 www.site.com结束。",
+      "utf8",
+    );
+    const progressMsgs = [];
+    const run1 = await runCli([tmpRoot, "--scan-ads", "--ads-library", libPath], {
+      log: () => {},
+      warn: () => {},
+      progress: (m) => progressMsgs.push(m),
+      prompt: async () => "h",
+    });
+    assert.equal(run1.exitCode, 0);
+    assert.ok(progressMsgs.some((m) => m.includes("掃描廣告 [1/1]")));
+
+    // Verify confirmed phrase was persisted to ads-library.json
+    const savedJson = JSON.parse(await fs.readFile(libPath, "utf8"));
+    assert.ok(savedJson.phrases.includes("站名 www.site.com"));
+
+    // Verify a second book automatically strips the saved library phrase without --scan-ads
+    await fs.writeFile(
+      path.join(tmpRoot, "book2.txt"),
+      "第一章 续集\n新章节站名 www.site.com正文。",
+      "utf8",
+    );
+    const run2 = await runCli([path.join(tmpRoot, "book2.txt"), "--ads-library", libPath], {
+      log: () => {},
+      warn: () => {},
+    });
+    assert.equal(run2.exitCode, 0);
+    const epubBytes = await fs.readFile(path.join(tmpRoot, "book2.epub"));
+    const zip = await JSZip.loadAsync(epubBytes);
+    const c1 = await zip.file("OEBPS/c1.xhtml").async("string");
+    assert.equal(c1.includes("www.site.com"), false);
+    assert.match(c1, /新章節正文/);
+  } finally {
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+  }
+});

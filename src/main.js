@@ -5,6 +5,7 @@ import { epubToEpubWithInfo, txtToEpubWithInfo } from "./epub.js";
 import { decodeTextWithInfo } from "./text-decode.js";
 
 const STORAGE_KEY = "epubcc:prefs";
+const LIBRARY_STORAGE_KEY = "epubcc:ads-library";
 const SUPPORTED_RE = /\.(txt|epub)$/i;
 
 const fileInput = document.querySelector("#files");
@@ -27,9 +28,13 @@ const adsReviewDetails = document.querySelector("#ads-review-details");
 const adsReviewSummary = document.querySelector("#ads-review-summary");
 const adsReviewList = document.querySelector("#ads-review-list");
 const selectHighAdsBtn = document.querySelector("#select-high-ads");
+const saveAdsToLibraryBtn = document.querySelector("#save-ads-to-library");
 const clearAdsBtn = document.querySelector("#clear-ads");
 const customAdInput = document.querySelector("#custom-ad");
 const addCustomAdBtn = document.querySelector("#add-custom-ad");
+const librarySummary = document.querySelector("#library-summary");
+const useLibraryCheckbox = document.querySelector("#use-library");
+const adsLibraryInput = document.querySelector("#ads-library-input");
 const statusEl = document.querySelector("#status");
 const resultList = document.querySelector("#list");
 const zipButton = document.querySelector("#zip");
@@ -82,15 +87,58 @@ chaptersSelect.addEventListener("change", savePrefs);
 punctSelect.addEventListener("change", savePrefs);
 loadPrefs();
 
+function parseLibraryLines(raw) {
+  return [...new Set(raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean))];
+}
+
+function updateLibrarySummary() {
+  const count = parseLibraryLines(adsLibraryInput.value).length;
+  librarySummary.textContent = `常用廣告／浮水印字詞庫（${count} 項）`;
+}
+
+function loadAdsLibrary() {
+  try {
+    const raw = localStorage.getItem(LIBRARY_STORAGE_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (Array.isArray(saved.phrases)) adsLibraryInput.value = saved.phrases.join("\n");
+    if (typeof saved.enabled === "boolean") useLibraryCheckbox.checked = saved.enabled;
+  } catch {
+    // ignore storage errors
+  }
+  updateLibrarySummary();
+}
+
+function saveAdsLibrary() {
+  const phrases = parseLibraryLines(adsLibraryInput.value);
+  updateLibrarySummary();
+  try {
+    localStorage.setItem(
+      LIBRARY_STORAGE_KEY,
+      JSON.stringify({ phrases, enabled: useLibraryCheckbox.checked }),
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+adsLibraryInput.addEventListener("input", saveAdsLibrary);
+useLibraryCheckbox.addEventListener("change", saveAdsLibrary);
+loadAdsLibrary();
+
 function getWorker() {
   if (worker) return worker;
   if (typeof Worker === "undefined") return null;
   try {
     worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
     worker.addEventListener("message", (event) => {
-      const { id, ok, error, ...payload } = event.data;
+      const { id, type, ok, error, ...payload } = event.data;
       const pending = pendingWorkerCalls.get(id);
       if (!pending) return;
+      if (type === "progress") {
+        pending.onProgress?.(payload);
+        return;
+      }
       pendingWorkerCalls.delete(id);
       if (ok) pending.resolve(payload);
       else pending.reject(new Error(error || "Worker error"));
@@ -106,12 +154,12 @@ function getWorker() {
   }
 }
 
-function runWorker(message, transfer = []) {
+function runWorker(message, transfer = [], onProgress = null) {
   const w = getWorker();
   if (!w) return Promise.reject(new Error("NO_WORKER"));
   const id = ++workerSeq;
   return new Promise((resolve, reject) => {
-    pendingWorkerCalls.set(id, { resolve, reject });
+    pendingWorkerCalls.set(id, { resolve, reject, onProgress });
     w.postMessage({ id, ...message }, transfer);
   });
 }
@@ -436,6 +484,9 @@ scanAdsBtn.addEventListener("click", async () => {
       const res = await runWorker(
         { type: "scan-ads", files: buffers },
         buffers.map((b) => b.bytes),
+        ({ current, total, name }) => {
+          setStatus(`正在掃描重複廣告 (${current}/${total})：${name}`);
+        },
       );
       candidates = res.candidates;
     } catch {
@@ -473,6 +524,19 @@ clearAdsBtn.addEventListener("click", () => {
   renderAdsPanel();
 });
 
+saveAdsToLibraryBtn.addEventListener("click", () => {
+  if (selectedAds.size === 0) {
+    setStatus("請先勾選要存入字詞庫的項目。");
+    return;
+  }
+  const existing = parseLibraryLines(adsLibraryInput.value);
+  const merged = [...new Set([...existing, ...selectedAds])];
+  adsLibraryInput.value = merged.join("\n");
+  useLibraryCheckbox.checked = true;
+  saveAdsLibrary();
+  setStatus(`已將 ${selectedAds.size} 項存入常用廣告／浮水印字詞庫（目前共 ${merged.length} 項）。`);
+});
+
 addCustomAdBtn.addEventListener("click", () => {
   const value = customAdInput.value.trim();
   if (!value) return;
@@ -508,11 +572,12 @@ goBtn.addEventListener("click", async () => {
   resultList.replaceChildren();
   zipButton.hidden = true;
 
+  const libraryPhrases = useLibraryCheckbox.checked ? parseLibraryLines(adsLibraryInput.value) : [];
   const options = {
     mode: modeSelect.value,
     punct: punctSelect.value,
     chapters: chaptersSelect.value,
-    removeAds: [...selectedAds],
+    removeAds: [...new Set([...libraryPhrases, ...selectedAds])],
   };
 
   let doneCount = 0;

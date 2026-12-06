@@ -1,12 +1,18 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import readline from "node:readline/promises";
-import { scanBatchAds } from "./ads.js";
+import { fileURLToPath } from "node:url";
+import { createAdScanner } from "./ads.js";
 import { convertPathSegment, DEFAULT_MODE, downloadName } from "./convert.js";
 import { epubToEpubWithInfo, inspectEpubMeta, txtToEpubWithInfo } from "./epub.js";
 import { decodeTextWithInfo } from "./text-decode.js";
 
 const SUPPORTED_RE = /\.(txt|epub)$/i;
+const DEFAULT_ADS_LIBRARY_PATH = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "ads-library.json",
+);
 
 export function parseArgs(argv) {
   const opts = {
@@ -19,6 +25,8 @@ export function parseArgs(argv) {
     convertDirs: true,
     outDir: "",
     scanAds: false,
+    adsLibraryPath: DEFAULT_ADS_LIBRARY_PATH,
+    useAdsLibrary: true,
     force: false,
     skipEpub: false,
     yes: false,
@@ -34,6 +42,9 @@ export function parseArgs(argv) {
     else if (arg === "--delete-source" || arg === "--remove-source") opts.deleteSource = true;
     else if (arg === "--no-convert-dirs") opts.convertDirs = false;
     else if (arg === "--scan-ads") opts.scanAds = true;
+    else if (arg === "--no-ads-library") opts.useAdsLibrary = false;
+    else if (arg === "--ads-library" && argv[i + 1]) opts.adsLibraryPath = path.resolve(argv[++i]);
+    else if (arg.startsWith("--ads-library=")) opts.adsLibraryPath = path.resolve(arg.slice("--ads-library=".length));
     else if (arg === "--force") opts.force = true;
     else if (arg === "--skip-epub") opts.skipEpub = true;
     else if (arg === "-y" || arg === "--yes") opts.yes = true;
@@ -63,7 +74,9 @@ export const HELP_TEXT = `用法：epubcc [選項] <檔案或資料夾...>
   --delete-source               轉換驗證成功後刪除來源檔案
   -o, --out-dir <資料夾>        輸出到指定資料夾（保留轉換後的子目錄結構）
   --no-convert-dirs             不將子資料夾名稱轉成繁體
-  --scan-ads                    先掃描 TXT 重複廣告／浮水印，經確認後才移除
+  --scan-ads                    先掃描 TXT 重複廣告／浮水印，經確認後才移除並存入字詞庫
+  --ads-library <路徑>          指定已確認移除字詞庫 JSON 路徑（預設：ads-library.json）
+  --no-ads-library              不使用也不寫入已確認移除字詞庫
   --skip-epub                   略過所有未標記的現有 EPUB，只轉 TXT
   --force                       強制重新轉換已含 epubcc 標記的 EPUB
   -y, --yes                     遇到未標記 EPUB 時不詢問直接轉換
@@ -74,6 +87,55 @@ export const HELP_TEXT = `用法：epubcc [選項] <檔案或資料夾...>
 function canonicalPath(p) {
   const resolved = path.resolve(p);
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+export async function loadAdsLibrary(filePath) {
+  try {
+    const raw = await fs.readFile(filePath, "utf8");
+    const parsed = JSON.parse(raw);
+    const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.phrases) ? parsed.phrases : [];
+    return [...new Set(list.filter((s) => typeof s === "string" && s.trim().length > 0))];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveAdsLibrary(filePath, phrases) {
+  const unique = [...new Set(phrases.filter((s) => typeof s === "string" && s.trim().length > 0))];
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.writeFile(filePath, `${JSON.stringify({ phrases: unique }, null, 2)}\n`, "utf8");
+  return unique;
+}
+
+function createProgressWriter(io) {
+  const isTty = !io?.log && Boolean(process.stdout.isTTY);
+  let lastLen = 0;
+
+  return {
+    update(message) {
+      if (isTty) {
+        const padded = message.length < lastLen ? message + " ".repeat(lastLen - message.length) : message;
+        lastLen = message.length;
+        process.stdout.write(`\r${padded}`);
+      } else if (io?.progress) {
+        io.progress(message);
+      } else {
+        (io?.log || console.log)(message);
+      }
+    },
+    done(finalMessage) {
+      if (isTty) {
+        if (lastLen > 0) process.stdout.write(`\r${" ".repeat(lastLen)}\r`);
+        lastLen = 0;
+      }
+      if (finalMessage) (io?.log || console.log)(finalMessage);
+    },
+  };
+}
+
+function pct(current, total) {
+  if (!total) return 100;
+  return Math.round((current / total) * 100);
 }
 
 async function collectEntries(inputPaths, recursive) {
@@ -137,7 +199,6 @@ async function mergeAndRemoveDir(srcDir, dstDir) {
     const dst = path.join(dstDir, entry.name);
     try {
       await fs.access(dst);
-      // Destination already exists: if both are directories, recurse; otherwise keep existing
       if (entry.isDirectory()) {
         await mergeAndRemoveDir(src, dst);
       }
@@ -224,20 +285,33 @@ async function promptLine(question, io) {
   }
 }
 
-async function selectAdsInteractive(txtEntries, io, log) {
-  log(`正在掃描 ${txtEntries.length} 個 TXT 檔案的重複廣告／浮水印…`);
-  const decoded = [];
-  for (const entry of txtEntries) {
+async function selectAdsInteractive(txtEntries, savedPhrases, io, log, progress) {
+  const scanner = createAdScanner();
+  const total = txtEntries.length;
+  for (let i = 0; i < total; i++) {
+    const entry = txtEntries[i];
+    const name = path.basename(entry.filePath);
+    progress.update(`掃描廣告 [${i + 1}/${total}] (${pct(i + 1, total)}%)：${name}`);
     const bytes = await fs.readFile(entry.filePath);
-    decoded.push({ name: path.basename(entry.filePath), text: decodeTextWithInfo(bytes).text });
+    scanner.addFile(name, decodeTextWithInfo(bytes).text);
   }
-  const candidates = scanBatchAds(decoded);
+  progress.update(`整理掃描結果（共 ${total} 個檔案）…`);
+  const allCandidates = scanner.finalize();
+  progress.done(`廣告掃描完成（共 ${total} 個 TXT 檔案）。`);
+
+  const savedSet = new Set(savedPhrases);
+  const candidates = allCandidates.filter((c) => !savedSet.has(c.text));
+
   if (candidates.length === 0) {
-    log("未偵測到重複廣告或網址浮水印。");
+    log(
+      allCandidates.length > 0
+        ? "偵測到的重複廣告皆已在字詞庫中。"
+        : "未偵測到重複廣告或網址浮水印。",
+    );
     return [];
   }
 
-  log(`\n偵測到 ${candidates.length} 個候選項目（不會自動移除）：`);
+  log(`\n偵測到 ${candidates.length} 個新候選項目（不會自動移除）：`);
   candidates.forEach((c, idx) => {
     const badge = c.confidence === "high" ? "高機率" : "待確認";
     const scope = c.fileCount > 1 ? `跨 ${c.fileCount} 檔 / ${c.totalCount} 次` : `單檔 ${c.totalCount} 次`;
@@ -271,6 +345,7 @@ async function selectAdsInteractive(txtEntries, io, log) {
 export async function runCli(argv, io = {}) {
   const log = io.log || ((msg) => console.log(msg));
   const warn = io.warn || ((msg) => console.warn(msg));
+  const progress = createProgressWriter(io);
   const opts = parseArgs(argv);
 
   if (opts.help || opts.inputs.length === 0) {
@@ -284,16 +359,32 @@ export async function runCli(argv, io = {}) {
     return { exitCode: 0, converted: 0, skipped: 0, errors: 0, renamedDirs: 0 };
   }
 
+  // Load previously confirmed ad phrases from ads-library.json
+  let savedAds = [];
+  if (opts.useAdsLibrary) {
+    savedAds = await loadAdsLibrary(opts.adsLibraryPath);
+    if (savedAds.length > 0) {
+      log(`已載入已確認移除字詞庫（${savedAds.length} 項，來源：${path.basename(opts.adsLibraryPath)}）`);
+    }
+  }
+
   // Classify EPUB files via fast OPF metadata inspection
   const workList = [];
   const unmarkedEpubs = [];
   let skipped = 0;
+  const epubEntries = files.filter((e) => e.filePath.toLowerCase().endsWith(".epub"));
+  let checkedEpubs = 0;
 
   for (const entry of files) {
     if (entry.filePath.toLowerCase().endsWith(".epub")) {
+      checkedEpubs++;
+      if (epubEntries.length > 5) {
+        progress.update(`檢查 EPUB 標記 [${checkedEpubs}/${epubEntries.length}]…`);
+      }
       const bytes = await fs.readFile(entry.filePath);
       const meta = await inspectEpubMeta(bytes);
       if (meta.markedByEpubcc && !opts.force) {
+        progress.done();
         log(`跳過（已由 epubcc 轉換）：${entry.filePath}`);
         skipped++;
         continue;
@@ -303,6 +394,7 @@ export async function runCli(argv, io = {}) {
       workList.push(entry);
     }
   }
+  progress.done();
 
   if (unmarkedEpubs.length > 0) {
     if (opts.skipEpub) {
@@ -336,30 +428,41 @@ export async function runCli(argv, io = {}) {
   }
 
   // Opt-in ad scanning for TXT files
-  let removeAds = [];
+  let newlyConfirmedAds = [];
   if (opts.scanAds) {
     const txtEntries = workList.filter((e) => e.filePath.toLowerCase().endsWith(".txt"));
     if (txtEntries.length > 0) {
-      removeAds = await selectAdsInteractive(txtEntries, io, log);
-      if (removeAds.length > 0) {
-        log(`將移除已勾選的 ${removeAds.length} 項重複文字。`);
+      newlyConfirmedAds = await selectAdsInteractive(txtEntries, savedAds, io, log, progress);
+      if (newlyConfirmedAds.length > 0) {
+        log(`將移除本次新確認的 ${newlyConfirmedAds.length} 項重複文字。`);
+        if (opts.useAdsLibrary && !opts.dryRun) {
+          const merged = await saveAdsLibrary(opts.adsLibraryPath, [...savedAds, ...newlyConfirmedAds]);
+          savedAds = merged;
+          log(`已更新字詞庫：${opts.adsLibraryPath}（共 ${merged.length} 項）`);
+        }
       }
     }
   }
 
+  const removeAds = [...new Set([...savedAds, ...newlyConfirmedAds])];
+
   let converted = 0;
   let errors = 0;
+  const totalWork = workList.length;
 
-  for (const entry of workList) {
+  for (let i = 0; i < totalWork; i++) {
+    const entry = workList[i];
     const targetPath = buildTargetPath(entry, opts);
     const samePath = canonicalPath(entry.filePath) === canonicalPath(targetPath);
 
     if (opts.dryRun) {
       const delNote = opts.deleteSource ? (samePath ? "（原地覆蓋）" : "（完成後刪除來源）") : "";
-      log(`[預覽] ${entry.filePath} -> ${targetPath}${delNote}`);
+      log(`[預覽 ${i + 1}/${totalWork}] ${entry.filePath} -> ${targetPath}${delNote}`);
       converted++;
       continue;
     }
+
+    progress.update(`轉換中 [${i + 1}/${totalWork}] (${pct(i + 1, totalWork)}%)：${path.basename(entry.filePath)}`);
 
     try {
       const raw = await fs.readFile(entry.filePath);
@@ -377,7 +480,6 @@ export async function runCli(argv, io = {}) {
       await atomicWriteFile(targetPath, result.bytes);
 
       if (opts.deleteSource && !samePath) {
-        // Double-check target exists and is non-empty before unlinking source
         const verifyStat = await fs.stat(targetPath);
         if (verifyStat.size > 0) {
           await fs.unlink(entry.filePath);
@@ -385,10 +487,11 @@ export async function runCli(argv, io = {}) {
       }
 
       const info = isTxt ? `${result.encoding} · ${result.chapters} 章` : `${result.chapters} 章`;
-      log(`完成：${targetPath}（${info}）`);
+      progress.done(`[${i + 1}/${totalWork}] 完成：${targetPath}（${info}）`);
       converted++;
     } catch (error) {
-      warn(`失敗：${entry.filePath} — ${error.message || error}`);
+      progress.done();
+      warn(`[${i + 1}/${totalWork}] 失敗：${entry.filePath} — ${error.message || error}`);
       errors++;
     }
   }

@@ -67,6 +67,7 @@
           <strong>重複廣告／浮水印清單</strong>
           <div class="panel-actions">
             <button id="select-high-ads" type="button" class="btn-secondary btn-sm" hidden>全選高機率項目</button>
+            <button id="save-ads-to-library" type="button" class="btn-secondary btn-sm">存入常用字詞庫</button>
             <button id="clear-ads" type="button" class="btn-secondary btn-sm">全部取消</button>
           </div>
         </div>
@@ -82,6 +83,16 @@
           <button id="add-custom-ad" type="button" class="btn-secondary btn-sm">加入</button>
         </div>
       </section>
+
+      <details id="library-details" class="panel library-details">
+        <summary id="library-summary">常用廣告／浮水印字詞庫（0 項）</summary>
+        <p class="note small">每行輸入一項固定要移除的站名、網址或聲明，會儲存在這台裝置的瀏覽器中。</p>
+        <label class="library-toggle">
+          <input id="use-library" type="checkbox" checked />
+          <span>轉換 TXT 時套用這個字詞庫</span>
+        </label>
+        <textarea id="ads-library-input" rows="4" placeholder="站名 www.site.com&#10;◇本文由精校書網收集整理製作◇"></textarea>
+      </details>
 
       <p id="status" class="status" hidden aria-live="polite"></p>
       <ul id="list" class="result-list"></ul>

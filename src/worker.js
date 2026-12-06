@@ -1,4 +1,4 @@
-import { scanBatchAds } from "./ads.js";
+import { createAdScanner } from "./ads.js";
 import { downloadName } from "./convert.js";
 import { epubToEpubWithInfo, txtToEpubWithInfo } from "./epub.js";
 import { decodeTextWithInfo } from "./text-decode.js";
@@ -7,11 +7,15 @@ self.addEventListener("message", async (event) => {
   const { id, type } = event.data;
   try {
     if (type === "scan-ads") {
-      const decoded = event.data.files.map((file) => ({
-        name: file.name,
-        text: decodeTextWithInfo(new Uint8Array(file.bytes)).text,
-      }));
-      const candidates = scanBatchAds(decoded);
+      const scanner = createAdScanner();
+      const files = event.data.files;
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        self.postMessage({ id, type: "progress", current: i + 1, total: files.length, name: file.name });
+        const { text } = decodeTextWithInfo(new Uint8Array(file.bytes));
+        scanner.addFile(file.name, text);
+      }
+      const candidates = scanner.finalize();
       self.postMessage({ id, ok: true, candidates });
       return;
     }

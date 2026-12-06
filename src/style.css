@@ -183,6 +183,29 @@ button[disabled] { opacity: 0.4; cursor: not-allowed; }
   font-size: 0.9rem;
 }
 
+.library-details summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.library-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0.4rem 0 0.6rem;
+  font-size: 0.92rem;
+  cursor: pointer;
+}
+.library-details textarea {
+  width: 100%;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid #8a8175;
+  background: #f6f1e7;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+
 .status { color: #4d463e; font-size: 0.94rem; margin: 0.75rem 0; }
 .result-list { padding-left: 1.25rem; }
 .result-list li { margin: 0.6rem 0; }

@@ -10,10 +10,25 @@ const BRACKET_SPAN_RE =
   /(?:【[^】\r\n]{4,80}】|〖[^〗\r\n]{4,80}〗|◇[^◇\r\n]{4,80}◇|★[^★\r\n]{4,80}★|\[[^\]\r\n]{4,80}\]|\([^)\r\n]{4,80}\)|（[^）\r\n]{4,80}）)/g;
 
 const PURE_DECORATION_RE = /^[\s\p{P}\p{S}=~_*#-]+$/u;
+const STOP_CHARS = new Set(["\n", "\r", "。", "！", "？", "「", "」", "“", "”"]);
+const MAX_EXTEND = 30;
+const MAX_ANCHOR_SAMPLES = 200;
 
 function hasAdSignal(text) {
   DOMAIN_RE.lastIndex = 0;
   return DOMAIN_RE.test(text) || AD_KEYWORD_RE.test(text);
+}
+
+function isStandaloneAdLine(line) {
+  const remainder = line
+    .replace(BRACKET_SPAN_RE, "")
+    .replace(DOMAIN_RE, "")
+    .replace(/[\s\p{P}\p{S}]/gu, "");
+  if (/[“”「」『』]/.test(line) && remainder.length > 6) return false;
+  if (remainder.length > 0 && !AD_KEYWORD_RE.test(remainder) && line.length > 10 && /[。！？]/.test(line)) {
+    return false;
+  }
+  return remainder.length <= 24 || AD_KEYWORD_RE.test(remainder);
 }
 
 function makeSnippet(text, index, length) {
@@ -27,58 +42,59 @@ function makeSnippet(text, index, length) {
   return `${prefix}${text.slice(start, end).trim()}${suffix}`;
 }
 
-function addCandidate(map, pattern, kind, fileIndex, snippet, count = 1) {
-  const key = pattern;
-  let entry = map.get(key);
+function upsertGlobal(map, text, kind, fileIndex, count, snippet) {
+  let entry = map.get(text);
   if (!entry) {
     entry = {
-      text: pattern,
+      text,
       kind,
       totalCount: 0,
-      files: new Set(),
+      fileCount: 0,
       perFileMax: 0,
-      perFileCounts: new Map(),
-      snippet: snippet || pattern,
+      lastFileIndex: -1,
+      snippet: snippet || text,
     };
-    map.set(key, entry);
+    map.set(text, entry);
   }
   entry.totalCount += count;
-  entry.files.add(fileIndex);
-  const nextFileCount = (entry.perFileCounts.get(fileIndex) || 0) + count;
-  entry.perFileCounts.set(fileIndex, nextFileCount);
-  if (nextFileCount > entry.perFileMax) entry.perFileMax = nextFileCount;
+  if (entry.lastFileIndex !== fileIndex) {
+    entry.fileCount++;
+    entry.lastFileIndex = fileIndex;
+  }
+  if (count > entry.perFileMax) entry.perFileMax = count;
   if (!entry.snippet && snippet) entry.snippet = snippet;
 }
 
 /**
- * Scan one or more decoded TXT files for repeated ad lines, cross-batch
- * header/footer boilerplate, bracketed watermarks, and inline URL-anchored spans
- * (such as "站名 www.site.com").
- *
- * @param {Array<{ name: string, text: string }>} files
- * @returns {Array<{ text: string, kind: "line"|"inline", confidence: "high"|"review", totalCount: number, fileCount: number, snippet: string }>}
+ * Streaming ad/watermark scanner that processes one file at a time so large
+ * batches (e.g., 100+ novels) stay fast and low-memory.
  */
-export function scanBatchAds(files) {
-  if (!files || files.length === 0) return [];
+export function createAdScanner() {
+  let fileIndex = 0;
 
-  const normalizedFiles = files.map((file) => ({
-    name: file.name,
-    text: file.text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n"),
-  }));
+  // Track promoted candidates (ad-signal, repeated >=3 in 1 file, or seen in >=2 files)
+  const promotedLines = new Map();
+  const promotedBrackets = new Map();
 
-  const rawLines = new Map();
-  const rawBrackets = new Map();
-  const anchorOccurrences = new Map();
+  // Lightweight first-seen index for detecting cross-batch repeats (1x per file across >=2 files).
+  // Bounded to prevent unbounded growth on giant libraries.
+  const seenOnceLines = new Map(); // text -> { fileIndex, count }
+  const seenOnceBrackets = new Map(); // text -> { fileIndex, count, snippet }
+  const MAX_SEEN_ONCE = 150000;
 
-  normalizedFiles.forEach((file, fileIndex) => {
-    const { text } = file;
+  // Streaming URL/domain anchor context samples (stores only ±30 chars, never full file text)
+  const anchorGroups = new Map(); // normalizedToken -> { totalCount, fileCount, lastFileIndex, samples: Array }
 
-    // Pass 1: Whole-line fingerprinting (within-file & cross-batch)
-    let offset = 0;
+  function addFile(_name, rawText) {
+    const idx = fileIndex++;
+    const text = rawText.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+
+    // Pass 1: Whole-line counting (local per-file map first)
+    const localLines = new Map();
     const lines = text.split("\n");
-    for (let i = 0; i < lines.length; i++) {
-      const rawLine = lines[i];
-      const trimmed = rawLine.trim();
+    const lineCount = lines.length;
+    for (let i = 0; i < lineCount; i++) {
+      const trimmed = lines[i].trim();
       if (
         trimmed.length >= 6 &&
         trimmed.length <= 160 &&
@@ -86,159 +102,207 @@ export function scanBatchAds(files) {
         !isHeading(trimmed) &&
         !PURE_DECORATION_RE.test(trimmed)
       ) {
-        addCandidate(rawLines, trimmed, "line", fileIndex, trimmed, 1);
+        const isBoundary = i < 60 || i >= lineCount - 60;
+        const prev = localLines.get(trimmed);
+        if (prev) {
+          prev.count++;
+          if (isBoundary) prev.boundary = true;
+        } else {
+          localLines.set(trimmed, { count: 1, boundary: isBoundary });
+        }
       }
-      offset += rawLine.length + 1;
     }
 
-    // Pass 2: Bracketed / delimited inline spans
+    for (const [line, info] of localLines) {
+      if (promotedLines.has(line)) {
+        upsertGlobal(promotedLines, line, "line", idx, info.count, line);
+        continue;
+      }
+      const prevSeen = seenOnceLines.get(line);
+      if (prevSeen) {
+        seenOnceLines.delete(line);
+        upsertGlobal(promotedLines, line, "line", prevSeen.fileIndex, prevSeen.count, line);
+        upsertGlobal(promotedLines, line, "line", idx, info.count, line);
+        continue;
+      }
+      if (info.count >= 3 || (hasAdSignal(line) && isStandaloneAdLine(line))) {
+        upsertGlobal(promotedLines, line, "line", idx, info.count, line);
+        continue;
+      }
+      // Track boundary lines and short lines for cross-batch boilerplate detection
+      if ((info.boundary || line.length <= 80) && seenOnceLines.size < MAX_SEEN_ONCE) {
+        seenOnceLines.set(line, { fileIndex: idx, count: info.count });
+      }
+    }
+
+    // Pass 2: Bracketed inline spans (local per-file map first)
+    const localBrackets = new Map();
     BRACKET_SPAN_RE.lastIndex = 0;
     let m;
     while ((m = BRACKET_SPAN_RE.exec(text))) {
       const span = m[0].trim();
       if (span.length < 5 || PURE_DECORATION_RE.test(span)) continue;
-      addCandidate(rawBrackets, span, "inline", fileIndex, makeSnippet(text, m.index, m[0].length), 1);
+      const prev = localBrackets.get(span);
+      if (prev) {
+        prev.count++;
+      } else {
+        localBrackets.set(span, { count: 1, snippet: makeSnippet(text, m.index, m[0].length) });
+      }
     }
 
-    // Pass 3: Collect URL / domain anchors for seed-and-extend inline span detection
+    for (const [span, info] of localBrackets) {
+      if (promotedBrackets.has(span)) {
+        upsertGlobal(promotedBrackets, span, "inline", idx, info.count, info.snippet);
+        continue;
+      }
+      const prevSeen = seenOnceBrackets.get(span);
+      if (prevSeen) {
+        seenOnceBrackets.delete(span);
+        upsertGlobal(promotedBrackets, span, "inline", prevSeen.fileIndex, prevSeen.count, prevSeen.snippet);
+        upsertGlobal(promotedBrackets, span, "inline", idx, info.count, info.snippet);
+        continue;
+      }
+      if (info.count >= 3 || hasAdSignal(span)) {
+        upsertGlobal(promotedBrackets, span, "inline", idx, info.count, info.snippet);
+        continue;
+      }
+      if (seenOnceBrackets.size < MAX_SEEN_ONCE) {
+        seenOnceBrackets.set(span, { fileIndex: idx, count: info.count, snippet: info.snippet });
+      }
+    }
+
+    // Pass 3: Streaming URL/domain anchor context extraction
     DOMAIN_RE.lastIndex = 0;
     while ((m = DOMAIN_RE.exec(text))) {
       const token = m[0].replace(/[.,;:!?)\]）】》」』]+$/, "");
       if (token.length < 4) continue;
       const key = token.toLowerCase();
-      let list = anchorOccurrences.get(key);
-      if (!list) {
-        list = [];
-        anchorOccurrences.set(key, list);
+      let group = anchorGroups.get(key);
+      if (!group) {
+        group = { totalCount: 0, fileCount: 0, lastFileIndex: -1, samples: [] };
+        anchorGroups.set(key, group);
       }
-      list.push({ fileIndex, index: m.index, length: token.length });
+      group.totalCount++;
+      if (group.lastFileIndex !== idx) {
+        group.fileCount++;
+        group.lastFileIndex = idx;
+      }
+      if (group.samples.length < MAX_ANCHOR_SAMPLES) {
+        const leftStart = Math.max(0, m.index - MAX_EXTEND);
+        const rightEnd = Math.min(text.length, m.index + token.length + MAX_EXTEND);
+        group.samples.push({
+          left: text.slice(leftStart, m.index),
+          token,
+          right: text.slice(m.index + token.length, rightEnd),
+          snippet: makeSnippet(text, m.index, token.length),
+        });
+      }
     }
-  });
-
-  const candidates = new Map();
-
-function isStandaloneAdLine(line) {
-  // Strip any bracketed ad spans and URLs to see how much prose remains on the line
-  const remainder = line
-    .replace(BRACKET_SPAN_RE, "")
-    .replace(DOMAIN_RE, "")
-    .replace(/[\s\p{P}\p{S}]/gu, "");
-  // If substantial narrative text or dialogue remains outside brackets/URLs, treat as inline ad instead of whole line
-  if (/[“”「」『』]/.test(line) && remainder.length > 6) return false;
-  if (remainder.length > 0 && !AD_KEYWORD_RE.test(remainder) && line.length > 10 && /[。！？]/.test(line)) {
-    return false;
   }
-  return remainder.length <= 24 || AD_KEYWORD_RE.test(remainder);
-}
 
-  // Filter Pass 1 lines
-  for (const entry of rawLines.values()) {
-    const adSignal = hasAdSignal(entry.text);
-    const crossBatch = entry.files.size >= 2;
-    const repeatedInFile = entry.perFileMax >= 3;
-    if (crossBatch || repeatedInFile || (adSignal && isStandaloneAdLine(entry.text))) {
-      candidates.set(entry.text, {
+  function finalize() {
+    const highMap = new Map();
+    const reviewMap = new Map();
+
+    const pushCandidate = (item) => {
+      const target = item.confidence === "high" ? highMap : reviewMap;
+      if (!target.has(item.text)) target.set(item.text, item);
+    };
+
+    for (const entry of promotedLines.values()) {
+      const adSignal = hasAdSignal(entry.text);
+      pushCandidate({
         text: entry.text,
         kind: "line",
         confidence: adSignal ? "high" : "review",
         totalCount: entry.totalCount,
-        fileCount: entry.files.size,
+        fileCount: entry.fileCount,
         snippet: entry.snippet,
       });
     }
-  }
 
-  // Filter Pass 2 brackets
-  for (const entry of rawBrackets.values()) {
-    const adSignal = hasAdSignal(entry.text);
-    const crossBatch = entry.files.size >= 2;
-    const repeatedInFile = entry.perFileMax >= 3;
-    if (!adSignal && !crossBatch && !repeatedInFile) continue;
-    if (candidates.has(entry.text)) continue;
-    candidates.set(entry.text, {
-      text: entry.text,
-      kind: "inline",
-      confidence: adSignal ? "high" : "review",
-      totalCount: entry.totalCount,
-      fileCount: entry.files.size,
-      snippet: entry.snippet,
-    });
-  }
+    for (const entry of promotedBrackets.values()) {
+      const adSignal = hasAdSignal(entry.text);
+      if (highMap.has(entry.text) || reviewMap.has(entry.text)) continue;
+      pushCandidate({
+        text: entry.text,
+        kind: "inline",
+        confidence: adSignal ? "high" : "review",
+        totalCount: entry.totalCount,
+        fileCount: entry.fileCount,
+        snippet: entry.snippet,
+      });
+    }
 
-  // Pass 3: Seed-and-extend around URL/domain anchors (catches e.g. "站名 www.site.com")
-  for (const occurrences of anchorOccurrences.values()) {
-    if (occurrences.length >= 2) {
-      const extended = extendAnchorSpan(normalizedFiles, occurrences);
-      if (extended && extended.text.length >= 4 && !candidates.has(extended.text)) {
-        candidates.set(extended.text, {
-          text: extended.text,
-          kind: "inline",
-          confidence: "high",
-          totalCount: extended.totalCount,
-          fileCount: extended.fileCount,
-          snippet: extended.snippet,
-        });
-      }
-    } else if (occurrences.length === 1) {
-      const occ = occurrences[0];
-      const text = normalizedFiles[occ.fileIndex].text;
-      const token = text.slice(occ.index, occ.index + occ.length);
-      // Only add standalone token if no longer line/bracket candidate already covers it
-      const covered = [...candidates.keys()].some((existing) => existing.includes(token));
-      if (!covered) {
-        candidates.set(token, {
-          text: token,
-          kind: "inline",
-          confidence: "high",
-          totalCount: 1,
-          fileCount: 1,
-          snippet: makeSnippet(text, occ.index, occ.length),
-        });
+    // Pass 3: Seed-and-extend on stored anchor context samples
+    for (const group of anchorGroups.values()) {
+      if (group.totalCount >= 2) {
+        const extended = extendAnchorSamples(group);
+        if (extended && extended.text.length >= 4 && !highMap.has(extended.text)) {
+          highMap.set(extended.text, {
+            text: extended.text,
+            kind: "inline",
+            confidence: "high",
+            totalCount: extended.totalCount,
+            fileCount: extended.fileCount,
+            snippet: extended.snippet,
+          });
+        }
+      } else if (group.samples.length === 1) {
+        const s = group.samples[0];
+        if (!highMap.has(s.token)) {
+          highMap.set(s.token, {
+            text: s.token,
+            kind: "inline",
+            confidence: "high",
+            totalCount: 1,
+            fileCount: 1,
+            snippet: s.snippet,
+          });
+        }
       }
     }
+
+    const compare = (a, b) => {
+      if (a.fileCount !== b.fileCount) return b.fileCount - a.fileCount;
+      if (a.totalCount !== b.totalCount) return b.totalCount - a.totalCount;
+      return b.text.length - a.text.length;
+    };
+
+    // Pre-rank and cap BEFORE substring deduplication so dedup is always O(1) (<1ms)
+    const topHigh = [...highMap.values()].sort(compare).slice(0, 150);
+    const topReview = [...reviewMap.values()].sort(compare).slice(0, 100);
+    const pool = [...topHigh, ...topReview];
+
+    const deduped = pool.filter((item) => {
+      return !pool.some(
+        (other) =>
+          other !== item &&
+          other.text.length > item.text.length &&
+          other.text.includes(item.text) &&
+          other.totalCount >= item.totalCount,
+      );
+    });
+
+    const high = deduped.filter((c) => c.confidence === "high").slice(0, 60);
+    const review = deduped.filter((c) => c.confidence === "review").slice(0, 40);
+    return [...high, ...review];
   }
 
-  // Deduplicate: drop shorter candidates strictly contained in a longer candidate
-  // with the same or higher occurrence count (e.g., URL inside an already-flagged full ad line).
-  const all = [...candidates.values()];
-  const deduped = all.filter((item) => {
-    return !all.some(
-      (other) =>
-        other !== item &&
-        other.text.length > item.text.length &&
-        other.text.includes(item.text) &&
-        other.totalCount >= item.totalCount,
-    );
-  });
-
-  deduped.sort((a, b) => {
-    if (a.confidence !== b.confidence) return a.confidence === "high" ? -1 : 1;
-    if (a.fileCount !== b.fileCount) return b.fileCount - a.fileCount;
-    if (a.totalCount !== b.totalCount) return b.totalCount - a.totalCount;
-    return b.text.length - a.text.length;
-  });
-
-  const high = deduped.filter((c) => c.confidence === "high").slice(0, 60);
-  const review = deduped.filter((c) => c.confidence === "review").slice(0, 40);
-  return [...high, ...review];
+  return { addFile, finalize };
 }
 
-const STOP_LEFT = new Set(["\n", "\r", "。", "！", "？", "「", "」", "“", "”"]);
-const STOP_RIGHT = new Set(["\n", "\r", "。", "！", "？", "「", "」", "“", "”"]);
-
-function extendAnchorSpan(files, occurrences) {
-  const sample = occurrences.length > 200 ? occurrences.slice(0, 200) : occurrences;
-  const threshold = Math.ceil(sample.length * 0.7);
-  const maxExtend = 30;
+function extendAnchorSamples(group) {
+  const { samples } = group;
+  const threshold = Math.ceil(samples.length * 0.7);
 
   let leftSteps = 0;
-  for (let step = 1; step <= maxExtend; step++) {
+  for (let step = 1; step <= MAX_EXTEND; step++) {
     const counts = new Map();
-    for (const occ of sample) {
-      const pos = occ.index - step;
-      if (pos < 0) continue;
-      const ch = files[occ.fileIndex].text[pos];
-      if (STOP_LEFT.has(ch)) continue;
+    for (const s of samples) {
+      if (s.left.length < step) continue;
+      const ch = s.left[s.left.length - step];
+      if (STOP_CHARS.has(ch)) continue;
       counts.set(ch, (counts.get(ch) || 0) + 1);
     }
     const best = mostFrequent(counts);
@@ -247,14 +311,12 @@ function extendAnchorSpan(files, occurrences) {
   }
 
   let rightSteps = 0;
-  for (let step = 0; step < maxExtend; step++) {
+  for (let step = 0; step < MAX_EXTEND; step++) {
     const counts = new Map();
-    for (const occ of sample) {
-      const pos = occ.index + occ.length + step;
-      const text = files[occ.fileIndex].text;
-      if (pos >= text.length) continue;
-      const ch = text[pos];
-      if (STOP_RIGHT.has(ch)) continue;
+    for (const s of samples) {
+      if (step >= s.right.length) continue;
+      const ch = s.right[step];
+      if (STOP_CHARS.has(ch)) continue;
       counts.set(ch, (counts.get(ch) || 0) + 1);
     }
     const best = mostFrequent(counts);
@@ -262,46 +324,22 @@ function extendAnchorSpan(files, occurrences) {
     rightSteps = step + 1;
   }
 
-  // Pick the most common concrete span string among sampled occurrences
   const spanCounts = new Map();
-  let firstOcc = null;
-  for (const occ of sample) {
-    const text = files[occ.fileIndex].text;
-    const start = Math.max(0, occ.index - leftSteps);
-    const end = Math.min(text.length, occ.index + occ.length + rightSteps);
-    const raw = text.slice(start, end).trim();
+  let snippet = samples[0]?.snippet || "";
+  for (const s of samples) {
+    const leftPart = leftSteps > 0 ? s.left.slice(Math.max(0, s.left.length - leftSteps)) : "";
+    const rightPart = rightSteps > 0 ? s.right.slice(0, rightSteps) : "";
+    const raw = `${leftPart}${s.token}${rightPart}`.trim();
     if (!raw) continue;
     spanCounts.set(raw, (spanCounts.get(raw) || 0) + 1);
-    if (!firstOcc) firstOcc = { occ, start, len: raw.length };
   }
 
   const winner = mostFrequent(spanCounts);
   if (!winner) return null;
-
-  // Count exact occurrences across all files
-  let totalCount = 0;
-  const fileSet = new Set();
-  let snippet = "";
-  const needle = winner.value;
-  files.forEach((file, fileIndex) => {
-    let pos = 0;
-    let fileHits = 0;
-    while ((pos = file.text.indexOf(needle, pos)) !== -1) {
-      if (!snippet) snippet = makeSnippet(file.text, pos, needle.length);
-      fileHits++;
-      pos += needle.length;
-    }
-    if (fileHits > 0) {
-      totalCount += fileHits;
-      fileSet.add(fileIndex);
-    }
-  });
-
-  if (totalCount === 0) return null;
   return {
-    text: needle,
-    totalCount,
-    fileCount: fileSet.size,
+    text: winner.value,
+    totalCount: group.totalCount,
+    fileCount: group.fileCount,
     snippet,
   };
 }
@@ -316,6 +354,17 @@ function mostFrequent(map) {
     }
   }
   return bestVal == null ? null : { value: bestVal, count: bestCount };
+}
+
+/**
+ * Convenience wrapper for scanning an array of in-memory decoded files.
+ * @param {Array<{ name: string, text: string }>} files
+ */
+export function scanBatchAds(files) {
+  if (!files || files.length === 0) return [];
+  const scanner = createAdScanner();
+  for (const file of files) scanner.addFile(file.name, file.text);
+  return scanner.finalize();
 }
 
 /**
