@@ -1,21 +1,40 @@
-import * as OpenCC from "opencc-js";
+import * as OpenCC from "opencc-js/cn2t";
 
-const CONVERTERS = {
-  tw: OpenCC.Converter({ from: "cn", to: "tw" }),
-  t: OpenCC.Converter({ from: "cn", to: "t" }),
-  hk: OpenCC.Converter({ from: "cn", to: "hk" }),
-};
+export const DEFAULT_MODE = "hk";
 
-export function convertText(text, mode) {
-  const convert = CONVERTERS[mode] || CONVERTERS.t;
-  return convert(text);
+export const MODES = [
+  { value: "hk", label: "香港繁體（保留用詞）" },
+  { value: "tw", label: "台灣正體（保留用詞）" },
+  { value: "twp", label: "台灣繁體（轉換用詞）" },
+  { value: "t", label: "繁體（保留用詞，傳統字形如喫）" },
+];
+
+const VALID_MODES = new Set(MODES.map((m) => m.value));
+const CONVERTERS = new Map();
+
+function getConverter(mode) {
+  const key = VALID_MODES.has(mode) ? mode : DEFAULT_MODE;
+  let converter = CONVERTERS.get(key);
+  if (!converter) {
+    converter = OpenCC.Converter({ from: "cn", to: key });
+    CONVERTERS.set(key, converter);
+  }
+  return converter;
 }
 
-export function downloadName(filename, mode) {
-  const base = filename.replace(/\.(txt|epub)$/i, "");
-  const converted = convertText(base, mode)
+export function convertText(text, mode = DEFAULT_MODE) {
+  return getConverter(mode)(text);
+}
+
+export function convertPathSegment(name, mode = DEFAULT_MODE) {
+  return convertText(name, mode)
     .replace(/[\\/:*?"<>|]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+export function downloadName(filename, mode = DEFAULT_MODE) {
+  const base = filename.replace(/\.(txt|epub)$/i, "");
+  const converted = convertPathSegment(base, mode);
   return `${converted || "book"}.epub`;
 }

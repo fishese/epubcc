@@ -3,14 +3,19 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
+  "bin": {
+    "epubcc": "./bin/epubcc.js"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "cli": "node bin/epubcc.js",
     "test": "node --test src/convert.test.mjs"
   },
   "dependencies": {
     "jszip": "^3.10.1",
+    "linkedom": "^0.18.15",
     "opencc-js": "^1.0.5"
   },
   "devDependencies": {

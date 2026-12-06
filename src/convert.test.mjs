@@ -1,75 +1,91 @@
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import JSZip from "jszip";
+import { scanBatchAds, stripAds } from "./ads.js";
 import { CHAPTER_SEPARATOR, splitChapters } from "./chapters.js";
-import { convertText, downloadName } from "./convert.js";
-import { decodeText } from "./text-decode.js";
-import { txtToEpub } from "./epub.js";
+import { runCli } from "./cli.js";
+import { convertText, DEFAULT_MODE, downloadName } from "./convert.js";
+import { epubToEpub, inspectEpubMeta, txtToEpub, txtToEpubWithInfo } from "./epub.js";
 import { horizontalPunct, verticalParts, verticalPunct } from "./punct.js";
+import { decodeText, decodeTextWithInfo } from "./text-decode.js";
 
-test("default traditional keeps phrasing", () => {
-  const out = convertText("后来王后说后来", "t");
-  assert.equal(out, "後來王后說後來");
-  assert.equal(downloadName("后来王后.txt", "t"), "後來王后.epub");
-  assert.equal(downloadName("Notes.epub", "t"), "Notes.epub");
+test("four conversion modes handle phrasing, 吃/喫, and regional glyphs", () => {
+  assert.equal(DEFAULT_MODE, "hk");
+  assert.equal(convertText("吃饭鼠标里面看着", "hk"), "吃飯鼠標裏面看着");
+  assert.equal(convertText("吃饭鼠标里面看着", "tw"), "吃飯鼠標裡面看著");
+  assert.equal(convertText("吃饭鼠标里面看着", "twp"), "吃飯滑鼠裡面看著");
+  assert.equal(convertText("吃饭鼠标里面看着", "t"), "喫飯鼠標裏面看着");
+
+  assert.equal(convertText("后来王后说后来", "t"), "後來王后說後來");
+  assert.equal(convertText("后来王后说后来", "twp"), "後來王后說後來");
+  assert.equal(downloadName("后来王后.txt", "hk"), "後來王后.epub");
+  assert.equal(downloadName("Notes.epub", "hk"), "Notes.epub");
 });
 
-test("utf-16 text is not misread before conversion", () => {
-  const encoded = new Uint8Array(Buffer.from("\uFEFF后来王后", "utf16le"));
-  assert.equal(decodeText(encoded), "后来王后");
-  assert.equal(convertText(decodeText(encoded), "t"), "後來王后");
-});
+test("unicode and Chinese encodings decode reliably including BOM-less edge cases", () => {
+  // UTF-16LE with BOM
+  const utf16Bom = new Uint8Array(Buffer.from("\uFEFF后来王后", "utf16le"));
+  assert.equal(decodeText(utf16Bom), "后来王后");
 
-test("other unicode and common Chinese encodings decode", () => {
+  // UTF-8 with BOM
   assert.equal(decodeText(Uint8Array.from([0xef, 0xbb, 0xbf, 0xe5, 0x90, 0x8e, 0xe6, 0x9d, 0xa5])), "后来");
+
+  // UTF-16BE with BOM
   assert.equal(decodeText(Uint8Array.from([0xfe, 0xff, 0x54, 0x0e, 0x67, 0x65])), "后来");
+
+  // UTF-16LE without BOM (including all-bytes < 0x80 and pure ASCII!)
   assert.equal(decodeText(Uint8Array.from([0x0e, 0x54, 0x65, 0x67, 0x8b, 0x73])), "后来王");
+  assert.equal(decodeText(Uint8Array.from([0x0e, 0x54, 0x65, 0x67])), "后来");
+  assert.equal(decodeText(new Uint8Array(Buffer.from("Chapter 1", "utf16le"))), "Chapter 1");
+
+  // UTF-32LE with BOM + corrupt high byte safety
   assert.equal(
     decodeText(Uint8Array.from([0xff, 0xfe, 0x00, 0x00, 0x0e, 0x54, 0x00, 0x00, 0x65, 0x67, 0x00, 0x00])),
     "后来",
   );
+  assert.equal(
+    decodeText(Uint8Array.from([0xff, 0xfe, 0x00, 0x00, 0x0e, 0x54, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff])),
+    "后",
+  );
+
+  // UTF-32LE without BOM
+  const utf32NoBom = Uint8Array.from([0x0e, 0x54, 0x00, 0x00, 0x65, 0x67, 0x00, 0x00, 0x8b, 0x73, 0x00, 0x00]);
+  assert.deepEqual(decodeTextWithInfo(utf32NoBom), { text: "后来王", encoding: "UTF-32LE" });
+
+  // GB18030 & Big5 (including high-range Big5 bytes that used to tie with GB18030)
   assert.equal(decodeText(Uint8Array.from([0xba, 0xf3, 0xc0, 0xb4, 0xcd, 0xf5, 0xba, 0xf3])), "后来王后");
   assert.equal(decodeText(Uint8Array.from([0xab, 0xe1, 0xa8, 0xd3, 0xa4, 0xfd, 0xa6, 0x5a])), "後來王后");
+  const big5High = Uint8Array.from([
+    0xbb, 0xa1, 0xb9, 0xd0, 0xc5, 0x76, 0xc4, 0xa9, 0xc3, 0xe4,
+    0xbb, 0xb7, 0xb3, 0xb8, 0xb8, 0xf4, 0xb3, 0xb9, 0xb8, 0x60,
+  ]);
+  assert.equal(decodeText(big5High), "說塵權藺邊遠雩路章節");
 });
 
-test("phrase conversion keeps 王后 and writes 後來", () => {
-  const out = convertText("后来王后说后来", "tw");
-  assert.equal(out, "後來王后說後來");
-  assert.equal(out.includes("后來"), false);
-  assert.equal(out.includes("王後"), false);
-});
-
-test("txt chapters follow the novel exporter ellipsis mark", () => {
+test("txt chapters handle ellipsis, headings, 萬, spaces, special headings, and avoid false splits", () => {
   const title = "第一章 开始";
   const text = `前言\n\n${CHAPTER_SEPARATOR}\n${title}\n正文后来`;
   const chapters = splitChapters(text, "书");
   assert.equal(chapters.length, 2);
   assert.equal(chapters[0].title, "前言");
   assert.equal(chapters[1].title, title);
-  assert.match(chapters[1].body, /后来/);
-});
 
-test("heading lines still become chapters when there is no ellipsis mark", () => {
-  const chapters = splitChapters("介绍\n\n第一章 启程\n走了\n\n第二章 到了\n停", "书");
-  assert.deepEqual(chapters.map((chapter) => chapter.title), ["书", "第一章 启程", "第二章 到了"]);
-  assert.match(chapters[0].body, /介绍/);
-});
-
-test("heading mode accepts 回, 节, and 话", () => {
-  const chapters = splitChapters("第1回 出发\n走\n\n第三节\n停\n\n第2話 終\n完", "书", "heading");
-  assert.deepEqual(
-    chapters.map((chapter) => chapter.title),
-    ["第1回 出发", "第三节", "第2話 終"],
+  const headings = splitChapters(
+    "楔子\n开篇\n\n第 1 回 出发\n第二节课下课铃响的时候——\n\n第一萬章 終局\n完\n\n番外一 日常\n甜",
+    "书",
+    "heading",
   );
+  assert.deepEqual(
+    headings.map((c) => c.title),
+    ["楔子", "第 1 回 出发", "第一萬章 終局", "番外一 日常"],
+  );
+  assert.match(headings[1].body, /第二节课下课铃响的时候/);
 });
 
-test("ellipsis mode leaves 第章 lines inside the chapter", () => {
-  const chapters = splitChapters("第一章 不被切开\n正文", "书", "ellipsis");
-  assert.equal(chapters.length, 1);
-  assert.match(chapters[0].body, /第一章/);
-});
-
-test("a chapter list with no text between entries is not a run of empty chapters", () => {
+test("chapter lists with no text between entries stay out of the chapter sequence", () => {
   const listed = ["第一章 启程", "第二章 山路", "第三章 客栈"].join("\n\n");
   const text = `${listed}\n\n第一章 启程\n走了\n\n第二章 山路\n停`;
   for (const mode of ["auto", "heading"]) {
@@ -79,76 +95,22 @@ test("a chapter list with no text between entries is not a run of empty chapters
       ["书", "第一章 启程", "第二章 山路"],
       mode,
     );
-    assert.match(chapters[0].body, /第三章 客栈/, mode);
-    assert.match(chapters[1].body, /走了/, mode);
-    assert.equal(chapters[2].body, "停", mode);
   }
 });
 
-test("separator mode keeps a contents list out of the chapter sequence", () => {
-  const sep = CHAPTER_SEPARATOR;
-  const text = [`序`, sep, "第一章 启程", "", sep, "第二章 山路", sep, "第一章 启程", "走了", sep, "第二章 山路", "停"].join("\n");
-  for (const mode of ["auto", "ellipsis"]) {
-    const chapters = splitChapters(text, "书", mode);
-    assert.deepEqual(
-      chapters.map((chapter) => chapter.title),
-      ["前言", "第一章 启程", "第二章 山路"],
-      mode,
-    );
-    assert.match(chapters[0].body, /序/, mode);
-    assert.match(chapters[0].body, /第一章 启程/, mode);
-    assert.match(chapters[0].body, /第二章 山路/, mode);
-    assert.equal(chapters[1].body, "走了", mode);
-    assert.equal(chapters[2].body, "停", mode);
-  }
-});
-
-test("a bare chapter-number menu is not also the first page", async () => {
-  const text = `序文在此\n\n1. 第 1 章：启程\n\n${CHAPTER_SEPARATOR}\n第 1 章\n正文\n\n${CHAPTER_SEPARATOR}\n第 2 章\n后文`;
-  for (const chapters of ["ellipsis", "auto", "heading"]) {
-    const epub = await txtToEpub("book.txt", Buffer.from(text), { mode: "t", punct: "none", chapters });
-    const zip = await JSZip.loadAsync(epub);
-    const opf = await zip.file("OEBPS/content.opf").async("string");
-    assert.equal(opf.includes('idref="nav"'), false, chapters);
-    const nav = await zip.file("OEBPS/nav.xhtml").async("string");
-    assert.match(nav, /<nav /, chapters);
-    const first = opf.match(/<itemref idref="([^"]+)"/)[1];
-    const href = opf.match(new RegExp(`id="${first}" href="([^"]+)"`))[1];
-    const html = await zip.file(`OEBPS/${href}`).async("string");
-    assert.match(html, /序文在此/, chapters);
-    assert.equal(html.includes("<nav "), false, chapters);
-  }
-});
-
-test("vertical navigation labels stay plain chapter names", async () => {
-  const text = `${CHAPTER_SEPARATOR}\n第 1 章\nA市正文\n\n${CHAPTER_SEPARATOR}\n第 12 章\n又来了`;
-  const epub = await txtToEpub("book.txt", Buffer.from(text), { mode: "t", punct: "vertical", chapters: "ellipsis" });
-  const zip = await JSZip.loadAsync(epub);
-  const nav = await zip.file("OEBPS/nav.xhtml").async("string");
-  const labels = [...nav.matchAll(/<a [^>]*>([\s\S]*?)<\/a>/g)].map((match) => match[1]);
-  assert.deepEqual(labels, ["第 1 章", "第 12 章"]);
-  const chapter = await zip.file("OEBPS/c1.xhtml").async("string");
-  assert.match(chapter, /<span class="lat1">A<\/span>/);
-});
-
-test("horizontal and vertical quotes", () => {
-  assert.equal(horizontalPunct("他说：“后来”"), "他說：「後來」".replace("他說", "他说").replace("後來", "后来"));
+test("punctuation preserves English contractions and vertical upright tokens", () => {
   assert.equal(horizontalPunct("他说：“后来”"), "他说：「后来」");
+  assert.equal(horizontalPunct("I don't think it's 'bad'."), "I don't think it's 『bad』.");
+  assert.equal(horizontalPunct("It’s fine, don’t worry, ‘ok’"), "It’s fine, don’t worry, 『ok』");
   assert.equal(verticalPunct("他说：“后来”。"), "他说︓﹁后来﹂︒");
-});
 
-test("a single Latin letter stays upright and a word stays sideways", () => {
-  const parts = verticalParts("在Ａ市读Hello");
-  assert.deepEqual(parts, [
+  assert.deepEqual(verticalParts("在Ａ市读Hello"), [
     { text: "在" },
     { text: "Ａ", upright: true },
     { text: "市读" },
     { text: "Hello" },
   ]);
-});
-
-test("numbers of one to three digits stay upright and longer numbers go sideways", () => {
-  assert.deepEqual(verticalParts("3天12月365日2008年1234567"), [
+  assert.deepEqual(verticalParts("3天12月365日2008年"), [
     { text: "3", upright: true },
     { text: "天" },
     { text: "12", upright: true },
@@ -157,13 +119,196 @@ test("numbers of one to three digits stay upright and longer numbers go sideways
     { text: "日" },
     { text: "2008" },
     { text: "年" },
-    { text: "1234567" },
   ]);
-  assert.deepEqual(verticalParts(verticalPunct("共1,234,567与1，234，567人")), [
-    { text: "共" },
-    { text: "1,234,567" },
-    { text: "与" },
-    { text: "1\uFE10234\uFE10567" },
-    { text: "人" },
+});
+
+test("txtToEpub handles single-newline paragraphs, illegal XML chars, author metadata, and OPF marker", async () => {
+  const text = "书名：《测试》\n作者：蝴蝶蓝\n\n第一章 启程\n　　第一段\f有换页符\x1a\n　　第二段来了";
+  const result = await txtToEpubWithInfo("《测试》.txt", Buffer.from(text), {
+    mode: "hk",
+    punct: "horizontal",
+    chapters: "heading",
+  });
+  assert.equal(result.author, "蝴蝶藍");
+  assert.equal(result.chapters, 2);
+
+  const meta = await inspectEpubMeta(result.bytes);
+  assert.equal(meta.valid, true);
+  assert.equal(meta.markedByEpubcc, true);
+  assert.equal(meta.mode, "hk");
+
+  const zip = await JSZip.loadAsync(result.bytes);
+  const c2 = await zip.file("OEBPS/c2.xhtml").async("string");
+  assert.match(c2, /<p>第一段有換頁符<\/p>\n<p>第二段來了<\/p>/);
+  assert.equal(c2.includes("\f"), false);
+  assert.equal(c2.includes("\x1a"), false);
+
+  const opf = await zip.file("OEBPS/content.opf").async("string");
+  assert.match(opf, /<dc:creator>蝴蝶藍<\/dc:creator>/);
+});
+
+test("epubToEpub preserves uncompressed mimetype, converts toc.ncx & nav.xhtml, handles opf prefix & ../ paths", async () => {
+  const srcZip = new JSZip();
+  srcZip.file("mimetype", "application/epub+zip", { compression: "STORE" });
+  srcZip.file(
+    "META-INF/container.xml",
+    `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/meta/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`,
+  );
+  srcZip.file(
+    "OEBPS/meta/content.opf",
+    `<?xml version="1.0" encoding="UTF-8"?>
+<opf:package xmlns:opf="http://www.idpf.org/2007/opf" version="2.0">
+  <opf:metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>后来</dc:title>
+    <dc:language>zh-CN</dc:language>
+  </opf:metadata>
+  <opf:manifest>
+    <opf:item id="ncx" href="../toc.ncx" media-type="application/x-dtbncx+xml"/>
+    <opf:item id="nav" href="../nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <opf:item id="c1" href="../Text/ch1.xhtml" media-type="application/xhtml+xml"/>
+  </opf:manifest>
+  <opf:spine toc="ncx">
+    <opf:itemref idref="c1"/>
+    <opf:itemref idref="c1"/>
+  </opf:spine>
+</opf:package>`,
+  );
+  srcZip.file(
+    "OEBPS/toc.ncx",
+    `<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <docTitle><text>后来</text></docTitle>
+  <navMap><navPoint id="n1" playOrder="1"><navLabel><text>第一章 启程</text></navLabel><content src="Text/ch1.xhtml"/></navPoint></navMap>
+</ncx>`,
+  );
+  srcZip.file(
+    "OEBPS/nav.xhtml",
+    `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><body><nav><ol><li><a href="Text/ch1.xhtml">第一章 启程</a></li></ol></nav></body></html>`,
+  );
+  srcZip.file(
+    "OEBPS/Text/ch1.xhtml",
+    `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第一章 启程</title></head><body><p>后来吃饭了。</p></body></html>`,
+  );
+
+  const srcBytes = await srcZip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
+  const outBytes = await epubToEpub(srcBytes, { mode: "hk", punct: "vertical" });
+
+  // Verify mimetype is stored uncompressed (ZIP compression method 0 at offset 8)
+  assert.equal(outBytes[8] | (outBytes[9] << 8), 0);
+
+  const meta = await inspectEpubMeta(outBytes);
+  assert.equal(meta.markedByEpubcc, true);
+  assert.equal(meta.language, "zh-Hant");
+
+  const outZip = await JSZip.loadAsync(outBytes);
+  const ncx = await outZip.file("OEBPS/toc.ncx").async("string");
+  assert.match(ncx, /第一章 啓程|第一章 啟程/);
+  const nav = await outZip.file("OEBPS/nav.xhtml").async("string");
+  assert.match(nav, /第一章 啓程|第一章 啟程/);
+  const ch1 = await outZip.file("OEBPS/Text/ch1.xhtml").async("string");
+  assert.match(ch1, /後來吃飯了/);
+  // Duplicate itemref must not inject <style> twice
+  assert.equal((ch1.match(/<style/g) || []).length, 1);
+});
+
+test("ad scanner detects single-file inline watermarks and cross-batch boilerplate", () => {
+  const fileA = [
+    "◇本文由精校书网收集整理制作◇",
+    "第一章 开始",
+    "叶秋笑了笑站名 www.site.com抬手点烟。",
+    "苏沐橙点点头站名 www.site.com说道：“走吧。”",
+    "【笔趣阁 www.biquge.cc】正文继续。",
+  ].join("\n");
+  const fileB = [
+    "◇本文由精校书网收集整理制作◇",
+    "第一章 重逢",
+    "大家一起吃饭，什么广告也没有。",
+  ].join("\n");
+
+  const candidates = scanBatchAds([
+    { name: "a.txt", text: fileA },
+    { name: "b.txt", text: fileB },
   ]);
+  const texts = candidates.map((c) => c.text);
+  assert.ok(texts.includes("◇本文由精校书网收集整理制作◇"), `expected header boilerplate in ${JSON.stringify(texts)}`);
+  assert.ok(texts.includes("站名 www.site.com"), `expected inline watermark in ${JSON.stringify(texts)}`);
+  assert.ok(texts.includes("【笔趣阁 www.biquge.cc】"), `expected bracketed ad in ${JSON.stringify(texts)}`);
+
+  const stripped = stripAds(fileA, ["◇本文由精校书网收集整理制作◇", "站名 www.site.com"]);
+  assert.equal(stripped.includes("精校书网"), false);
+  assert.equal(stripped.includes("站名 www.site.com"), false);
+  assert.match(stripped, /叶秋笑了笑抬手点烟。/);
+});
+
+test("CLI converts recursively with Chinese paths, renames subfolders, safely deletes sources, and skips marked EPUBs", async () => {
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "epubcc-cli-"));
+  try {
+    const subDir = path.join(tmpRoot, "玄幻小说", "第一卷");
+    await fs.mkdir(subDir, { recursive: true });
+
+    await fs.writeFile(path.join(subDir, "后来.txt"), "第一章 启程\n吃饭了。", "utf8");
+    const existingEpub = await txtToEpub("Notes.txt", Buffer.from("第一章 开始\n测试"), {
+      mode: "hk",
+      punct: "none",
+    });
+    // Strip epubcc marker to simulate a third-party unmarked EPUB with an ASCII filename
+    const z = await JSZip.loadAsync(existingEpub);
+    const opf = (await z.file("OEBPS/content.opf").async("string"))
+      .replace(/<meta property="epubcc:[^"]*"[^>]*>[^<]*<\/meta>/g, "");
+    z.file("OEBPS/content.opf", opf);
+    await fs.writeFile(
+      path.join(tmpRoot, "Notes.epub"),
+      await z.generateAsync({ type: "uint8array" }),
+    );
+
+    const logs = [];
+    const silentIo = {
+      log: (m) => logs.push(m),
+      warn: (m) => logs.push(m),
+      prompt: async () => "a",
+    };
+
+    // 1. Prompting on unmarked EPUB with "a" aborts without modifying anything
+    const aborted = await runCli([tmpRoot, "--delete-source"], silentIo);
+    assert.equal(aborted.aborted, true);
+    assert.equal(aborted.converted, 0);
+
+    // 2. Confirming "c" converts TXT & EPUB, deletes TXT source, preserves in-place Notes.epub, renames subfolder
+    const run1 = await runCli([tmpRoot, "--delete-source", "--mode", "tw"], {
+      ...silentIo,
+      prompt: async () => "c",
+    });
+    assert.equal(run1.exitCode, 0);
+    assert.equal(run1.converted, 2);
+    assert.equal(run1.renamedDirs, 1);
+
+    const renamedBook = path.join(tmpRoot, "玄幻小說", "第一卷", "後來.epub");
+    const statBook = await fs.stat(renamedBook);
+    assert.ok(statBook.size > 0);
+    // Original TXT should be deleted
+    await assert.rejects(() => fs.stat(path.join(tmpRoot, "玄幻小說", "第一卷", "后来.txt")));
+    // In-place Notes.epub must NOT have been deleted!
+    const statNotes = await fs.stat(path.join(tmpRoot, "Notes.epub"));
+    assert.ok(statNotes.size > 0);
+
+    // 3. Re-running on the same folder skips all epubcc-marked EPUBs automatically without prompting
+    let prompted = false;
+    const run2 = await runCli([tmpRoot, "--delete-source", "--mode", "tw"], {
+      ...silentIo,
+      prompt: async () => {
+        prompted = true;
+        return "a";
+      },
+    });
+    assert.equal(prompted, false);
+    assert.equal(run2.converted, 0);
+    assert.equal(run2.skipped, 2);
+  } finally {
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+  }
 });

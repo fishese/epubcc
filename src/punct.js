@@ -1,28 +1,48 @@
 const URL = /https?:\/\/[^\s<>"']+/g;
+const SENTINEL_START = "\uE000";
+const SENTINEL_END = "\uE001";
+const SENTINEL_RE = /\uE000(\d+)\uE001/g;
 
 function protect(text, fn) {
   const saved = [];
   const masked = text.replace(URL, (url) => {
     saved.push(url);
-    return `\u0000${saved.length - 1}\u0000`;
+    return `${SENTINEL_START}${saved.length - 1}${SENTINEL_END}`;
   });
   const result = fn(masked);
-  if (typeof result === "string") return result.replace(/\u0000(\d+)\u0000/g, (_, i) => saved[Number(i)]);
-  return result.map((part) => ({ ...part, text: part.text.replace(/\u0000(\d+)\u0000/g, (_, i) => saved[Number(i)]) }));
+  if (typeof result === "string") {
+    return result.replace(SENTINEL_RE, (_, i) => saved[Number(i)]);
+  }
+  return result.map((part) => ({
+    ...part,
+    text: part.text.replace(SENTINEL_RE, (_, i) => saved[Number(i)]),
+  }));
 }
 
-function paired(text, open, close, left, right) {
-  const pattern = new RegExp(`${open}([^${open}${close}\\r\\n]+)${close}`, "g");
-  return text.replace(pattern, `${left}$1${right}`);
+function pairedDoubleQuotes(text) {
+  return text.replace(/"([^"\r\n]+)"/g, "「$1」");
+}
+
+function pairedSingleQuotes(text) {
+  // Avoid converting ASCII apostrophes inside English contractions (e.g., don't, it's).
+  return text.replace(/(?<![A-Za-z])'([^'\r\n]+)'(?![A-Za-z])/g, (match, inner) => {
+    if (/^[A-Za-z]/.test(inner) && /[A-Za-z]$/.test(inner) && inner.includes(" ")) {
+      // Still allow quoted English phrases like 'hello world'
+      return `『${inner}』`;
+    }
+    return `『${inner}』`;
+  });
 }
 
 /** Taiwan quotes: outer 「」, inner 『』. ASCII pairs on one line follow the same order. */
 export function horizontalPunct(text) {
   return protect(text, (value) => {
     let out = value.replaceAll("“", "「").replaceAll("”", "」");
-    out = out.replaceAll("‘", "『").replaceAll("’", "』");
-    out = paired(out, '"', '"', "「", "」");
-    out = paired(out, "'", "'", "『", "』");
+    // Preserve curly apostrophes between Latin letters (e.g., don’t, it’s).
+    out = out.replaceAll("‘", "『");
+    out = out.replace(/(?<![A-Za-z])’|’(?![A-Za-z])/g, "』");
+    out = pairedDoubleQuotes(out);
+    out = pairedSingleQuotes(out);
     return out;
   });
 }
@@ -88,4 +108,6 @@ export function verticalParts(text) {
   });
 }
 
-export const VERTICAL_CSS = `html,body{writing-mode:vertical-rl;-webkit-writing-mode:vertical-rl;-epub-writing-mode:vertical-rl;text-orientation:mixed;font-feature-settings:"vert" 1,"vrt2" 1}.lat1{text-orientation:upright;-webkit-text-orientation:upright}p{margin:0 1em}h1{font-weight:normal;text-align:start}`;
+export const VERTICAL_CSS = `html,body{writing-mode:vertical-rl;-webkit-writing-mode:vertical-rl;-epub-writing-mode:vertical-rl;text-orientation:mixed;font-feature-settings:"vert" 1,"vrt2" 1}.lat1{text-orientation:upright;-webkit-text-orientation:upright}p{margin:0 1em;text-indent:2em}h1{font-weight:normal;text-align:start}`;
+
+export const HORIZONTAL_CSS = `body{line-height:1.75}p{margin:0.4em 0;text-indent:2em}h1{font-weight:normal;margin:1em 0 1.2em}`;

@@ -1,22 +1,227 @@
 import JSZip from "jszip";
+import { scanBatchAds } from "./ads.js";
 import { downloadName } from "./convert.js";
-import { epubToEpub, txtToEpub } from "./epub.js";
+import { epubToEpubWithInfo, txtToEpubWithInfo } from "./epub.js";
+import { decodeTextWithInfo } from "./text-decode.js";
 
-const files = document.querySelector("#files");
+const STORAGE_KEY = "epubcc:prefs";
+const SUPPORTED_RE = /\.(txt|epub)$/i;
+
+const fileInput = document.querySelector("#files");
+const modeSelect = document.querySelector("#mode");
+const chaptersSelect = document.querySelector("#chapters");
+const punctSelect = document.querySelector("#punct");
 const drop = document.querySelector("#drop");
 const count = document.querySelector("#count");
 const shield = document.querySelector("#drop-shield");
-const go = document.querySelector("#go");
-const list = document.querySelector("#list");
+const queueSection = document.querySelector("#queue-section");
+const queueTitle = document.querySelector("#queue-title");
+const queueList = document.querySelector("#queue-list");
+const clearQueueBtn = document.querySelector("#clear-queue");
+const goBtn = document.querySelector("#go");
+const scanAdsBtn = document.querySelector("#scan-ads");
+const adsPanel = document.querySelector("#ads-panel");
+const adsEmpty = document.querySelector("#ads-empty");
+const adsHighList = document.querySelector("#ads-high-list");
+const adsReviewDetails = document.querySelector("#ads-review-details");
+const adsReviewSummary = document.querySelector("#ads-review-summary");
+const adsReviewList = document.querySelector("#ads-review-list");
+const selectHighAdsBtn = document.querySelector("#select-high-ads");
+const clearAdsBtn = document.querySelector("#clear-ads");
+const customAdInput = document.querySelector("#custom-ad");
+const addCustomAdBtn = document.querySelector("#add-custom-ad");
+const statusEl = document.querySelector("#status");
+const resultList = document.querySelector("#list");
 const zipButton = document.querySelector("#zip");
-const results = [];
-let dragHide = 0;
 
-files.addEventListener("change", () => {
-  const chosen = files.files.length;
-  go.disabled = chosen === 0;
-  count.hidden = chosen === 0;
-  count.textContent = chosen === 0 ? "" : `已加入 ${chosen} 個檔案`;
+/** @type {File[]} */
+let queue = [];
+/** @type {Array<{ name: string, blob: Blob, url: string }>} */
+let results = [];
+/** @type {Array<{ text: string, kind: string, confidence: string, totalCount: number, fileCount: number, snippet: string }>} */
+let detectedAds = [];
+/** @type {Set<string>} */
+let selectedAds = new Set();
+let dragDepth = 0;
+let worker = null;
+let workerSeq = 0;
+const pendingWorkerCalls = new Map();
+
+function loadPrefs() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const prefs = JSON.parse(raw);
+    if (prefs.mode && modeSelect.querySelector(`option[value="${prefs.mode}"]`)) modeSelect.value = prefs.mode;
+    if (prefs.chapters && chaptersSelect.querySelector(`option[value="${prefs.chapters}"]`)) {
+      chaptersSelect.value = prefs.chapters;
+    }
+    if (prefs.punct && punctSelect.querySelector(`option[value="${prefs.punct}"]`)) punctSelect.value = prefs.punct;
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function savePrefs() {
+  try {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        mode: modeSelect.value,
+        chapters: chaptersSelect.value,
+        punct: punctSelect.value,
+      }),
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+modeSelect.addEventListener("change", savePrefs);
+chaptersSelect.addEventListener("change", savePrefs);
+punctSelect.addEventListener("change", savePrefs);
+loadPrefs();
+
+function getWorker() {
+  if (worker) return worker;
+  if (typeof Worker === "undefined") return null;
+  try {
+    worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+    worker.addEventListener("message", (event) => {
+      const { id, ok, error, ...payload } = event.data;
+      const pending = pendingWorkerCalls.get(id);
+      if (!pending) return;
+      pendingWorkerCalls.delete(id);
+      if (ok) pending.resolve(payload);
+      else pending.reject(new Error(error || "Worker error"));
+    });
+    worker.addEventListener("error", (err) => {
+      for (const pending of pendingWorkerCalls.values()) pending.reject(err);
+      pendingWorkerCalls.clear();
+      worker = null;
+    });
+    return worker;
+  } catch {
+    return null;
+  }
+}
+
+function runWorker(message, transfer = []) {
+  const w = getWorker();
+  if (!w) return Promise.reject(new Error("NO_WORKER"));
+  const id = ++workerSeq;
+  return new Promise((resolve, reject) => {
+    pendingWorkerCalls.set(id, { resolve, reject });
+    w.postMessage({ id, ...message }, transfer);
+  });
+}
+
+function formatBytes(size) {
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function fileKey(file) {
+  return `${file.name}::${file.size}::${file.lastModified}`;
+}
+
+function addFilesToQueue(incoming) {
+  const existingKeys = new Set(queue.map(fileKey));
+  let skipped = 0;
+  let added = 0;
+  for (const file of incoming) {
+    if (!file || !file.name) continue;
+    if (!SUPPORTED_RE.test(file.name)) {
+      skipped++;
+      continue;
+    }
+    const key = fileKey(file);
+    if (existingKeys.has(key)) continue;
+    existingKeys.add(key);
+    queue.push(file);
+    added++;
+  }
+  if (added > 0) {
+    // Reset stale ad scan results when file list changes
+    adsPanel.hidden = true;
+    detectedAds = [];
+    selectedAds.clear();
+  }
+  renderQueue();
+  if (skipped > 0) {
+    setStatus(`已略過 ${skipped} 個非 TXT／EPUB 檔案。`);
+  } else if (added > 0) {
+    setStatus("");
+  }
+}
+
+function renderQueue() {
+  const total = queue.length;
+  const txtCount = queue.filter((f) => f.name.toLowerCase().endsWith(".txt")).length;
+  goBtn.disabled = total === 0;
+  scanAdsBtn.disabled = txtCount === 0;
+  count.hidden = total === 0;
+  count.textContent = total === 0 ? "" : `已加入 ${total} 個檔案`;
+  queueSection.hidden = total === 0;
+  queueTitle.textContent = `待轉換清單（${total} 個）`;
+
+  queueList.replaceChildren();
+  queue.forEach((file, index) => {
+    const li = document.createElement("li");
+    li.className = "queue-item";
+
+    const nameWrap = document.createElement("span");
+    nameWrap.className = "queue-name";
+    nameWrap.textContent = file.name;
+
+    const meta = document.createElement("span");
+    meta.className = "queue-meta";
+    meta.textContent = formatBytes(file.size);
+    nameWrap.append(meta);
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "queue-remove";
+    removeBtn.setAttribute("aria-label", `移除 ${file.name}`);
+    removeBtn.textContent = "×";
+    removeBtn.addEventListener("click", () => {
+      queue.splice(index, 1);
+      adsPanel.hidden = true;
+      detectedAds = [];
+      selectedAds.clear();
+      renderQueue();
+    });
+
+    li.append(nameWrap, removeBtn);
+    queueList.append(li);
+  });
+}
+
+function setStatus(message) {
+  statusEl.hidden = !message;
+  statusEl.textContent = message;
+}
+
+function revokeResults() {
+  for (const r of results) {
+    if (r.url) URL.revokeObjectURL(r.url);
+  }
+  results = [];
+}
+
+fileInput.addEventListener("change", () => {
+  if (fileInput.files?.length) addFilesToQueue(fileInput.files);
+  fileInput.value = "";
+});
+
+clearQueueBtn.addEventListener("click", () => {
+  queue = [];
+  adsPanel.hidden = true;
+  detectedAds = [];
+  selectedAds.clear();
+  renderQueue();
+  setStatus("");
 });
 
 function draggingFiles(event) {
@@ -25,28 +230,105 @@ function draggingFiles(event) {
 }
 
 function showDropTarget() {
-  window.clearTimeout(dragHide);
   drop.classList.add("hot");
   shield.hidden = false;
-  dragHide = window.setTimeout(hideDropTarget, 500);
 }
 
 function hideDropTarget() {
-  window.clearTimeout(dragHide);
+  dragDepth = 0;
   drop.classList.remove("hot");
   shield.hidden = true;
 }
 
-function chooseFiles(list) {
-  const transfer = new DataTransfer();
-  for (const file of list) transfer.items.add(file);
-  files.files = transfer.files;
-  files.dispatchEvent(new Event("change"));
+async function readEntryFiles(entry) {
+  if (entry.isFile) {
+    return new Promise((resolve) => {
+      entry.file(
+        (file) => resolve([file]),
+        () => resolve([]),
+      );
+    });
+  }
+  if (entry.isDirectory) {
+    const reader = entry.createReader();
+    const collected = [];
+    while (true) {
+      const batch = await new Promise((resolve) => reader.readEntries(resolve, () => resolve([])));
+      if (!batch.length) break;
+      for (const child of batch) {
+        collected.push(...(await readEntryFiles(child)));
+      }
+    }
+    return collected;
+  }
+  return [];
 }
 
-function droppedFiles(event) {
-  chooseFiles(event.dataTransfer.files);
+async function extractDroppedFiles(dataTransfer) {
+  const items = dataTransfer?.items;
+  if (items && items.length > 0 && typeof items[0].webkitGetAsEntry === "function") {
+    const entries = [];
+    for (const item of items) {
+      if (item.kind !== "file") continue;
+      const entry = item.webkitGetAsEntry();
+      if (entry) entries.push(entry);
+    }
+    if (entries.length > 0) {
+      const files = [];
+      for (const entry of entries) {
+        files.push(...(await readEntryFiles(entry)));
+      }
+      return files;
+    }
+  }
+  return Array.from(dataTransfer?.files || []);
 }
+
+window.addEventListener(
+  "dragenter",
+  (event) => {
+    if (!draggingFiles(event)) return;
+    event.preventDefault();
+    dragDepth++;
+    showDropTarget();
+  },
+  true,
+);
+
+window.addEventListener(
+  "dragover",
+  (event) => {
+    event.preventDefault();
+    if (!draggingFiles(event)) return;
+    event.dataTransfer.dropEffect = "copy";
+  },
+  true,
+);
+
+window.addEventListener(
+  "dragleave",
+  (event) => {
+    if (!draggingFiles(event)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0 || event.relatedTarget === null) hideDropTarget();
+  },
+  true,
+);
+
+window.addEventListener(
+  "drop",
+  async (event) => {
+    event.preventDefault();
+    const hasFiles = draggingFiles(event);
+    hideDropTarget();
+    if (!hasFiles) return;
+    const dropped = await extractDroppedFiles(event.dataTransfer);
+    if (dropped.length) addFilesToQueue(dropped);
+  },
+  true,
+);
+
+window.addEventListener("dragend", hideDropTarget);
 
 async function loadSharedFiles() {
   if (!window.caches) return;
@@ -60,9 +342,13 @@ async function loadSharedFiles() {
     await cache.delete(request);
     if (!response) continue;
     const name = decodeURIComponent(new URL(request.url).pathname.split("/").pop() || "shared.txt");
-    chosen.push(new File([await response.blob()], name, { type: response.headers.get("Content-Type") || "application/octet-stream" }));
+    chosen.push(
+      new File([await response.blob()], name, {
+        type: response.headers.get("Content-Type") || "application/octet-stream",
+      }),
+    );
   }
-  if (chosen.length) chooseFiles(chosen);
+  if (chosen.length) addFilesToQueue(chosen);
 }
 
 function sharedIndex(url) {
@@ -70,73 +356,260 @@ function sharedIndex(url) {
   return match ? Number(match[1]) : 0;
 }
 
-if ("serviceWorker" in navigator) navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`);
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {});
+}
 loadSharedFiles();
 
-window.addEventListener("dragenter", (event) => {
-  if (!draggingFiles(event)) return;
-  event.preventDefault();
-  showDropTarget();
-}, true);
+// Opt-in Ad Scanning
+function renderAdsPanel() {
+  const high = detectedAds.filter((c) => c.confidence === "high");
+  const review = detectedAds.filter((c) => c.confidence !== "high");
 
-window.addEventListener("dragover", (event) => {
-  event.preventDefault();
-  if (!draggingFiles(event)) return;
-  showDropTarget();
-  event.dataTransfer.dropEffect = "copy";
-}, true);
+  adsPanel.hidden = false;
+  adsEmpty.hidden = detectedAds.length > 0;
+  selectHighAdsBtn.hidden = high.length === 0;
 
-window.addEventListener("drop", (event) => {
-  event.preventDefault();
-  const accept = draggingFiles(event) && event.dataTransfer.files.length > 0;
-  hideDropTarget();
-  if (accept) droppedFiles(event);
-}, true);
+  const renderList = (container, items) => {
+    container.replaceChildren();
+    for (const item of items) {
+      const li = document.createElement("li");
+      li.className = "ad-item";
 
-window.addEventListener("dragend", hideDropTarget);
+      const label = document.createElement("label");
+      label.className = "ad-label";
 
-go.addEventListener("click", async () => {
-  go.disabled = true;
-  list.replaceChildren();
-  results.length = 0;
-  zipButton.hidden = true;
-  const options = {
-    mode: document.querySelector("#mode").value,
-    punct: document.querySelector("#punct").value,
-    chapters: document.querySelector("#chapters").value,
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = selectedAds.has(item.text);
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) selectedAds.add(item.text);
+        else selectedAds.delete(item.text);
+      });
+
+      const body = document.createElement("span");
+      body.className = "ad-body";
+
+      const textEl = document.createElement("span");
+      textEl.className = "ad-text";
+      textEl.textContent = item.text;
+
+      const metaEl = document.createElement("span");
+      metaEl.className = "ad-meta";
+      const scopeLabel = item.fileCount > 1 ? `跨 ${item.fileCount} 個檔案 · 共 ${item.totalCount} 次` : `單檔 ${item.totalCount} 次`;
+      const kindLabel = item.kind === "custom" ? "自訂移除" : item.kind === "line" ? "整行" : "行內片段";
+      metaEl.textContent = item.kind === "custom" ? kindLabel : `${scopeLabel}（${kindLabel}）`;
+
+      body.append(textEl, metaEl);
+      if (item.snippet && item.snippet !== item.text) {
+        const snippetEl = document.createElement("span");
+        snippetEl.className = "ad-snippet";
+        snippetEl.textContent = `上下文：${item.snippet}`;
+        body.append(snippetEl);
+      }
+
+      label.append(checkbox, body);
+      li.append(label);
+      container.append(li);
+    }
   };
-  for (const file of files.files) {
+
+  renderList(adsHighList, high);
+  adsReviewDetails.hidden = review.length === 0;
+  adsReviewSummary.textContent = `其他重複片段（${review.length} 項，請先確認非正文）`;
+  renderList(adsReviewList, review);
+}
+
+scanAdsBtn.addEventListener("click", async () => {
+  const txtFiles = queue.filter((f) => f.name.toLowerCase().endsWith(".txt"));
+  if (!txtFiles.length) return;
+  scanAdsBtn.disabled = true;
+  goBtn.disabled = true;
+  setStatus(`正在掃描 ${txtFiles.length} 個 TXT 檔案的重複廣告／浮水印…`);
+
+  try {
+    const buffers = await Promise.all(
+      txtFiles.map(async (file) => ({ name: file.name, bytes: await file.arrayBuffer() })),
+    );
+    let candidates;
+    try {
+      const res = await runWorker(
+        { type: "scan-ads", files: buffers },
+        buffers.map((b) => b.bytes),
+      );
+      candidates = res.candidates;
+    } catch {
+      const decoded = buffers.map((b) => ({
+        name: b.name,
+        text: decodeTextWithInfo(new Uint8Array(b.bytes)).text,
+      }));
+      candidates = scanBatchAds(decoded);
+    }
+    detectedAds = candidates;
+    selectedAds.clear(); // Never auto-select; require explicit user choice
+    renderAdsPanel();
+    setStatus(
+      candidates.length
+        ? `掃描完成：找到 ${candidates.length} 個候選項目，請勾選要移除的項目後再按「轉換」。`
+        : "掃描完成：未偵測到重複廣告或網址浮水印。",
+    );
+  } catch (error) {
+    setStatus(`掃描失敗：${error.message || error}`);
+  } finally {
+    scanAdsBtn.disabled = false;
+    goBtn.disabled = queue.length === 0;
+  }
+});
+
+selectHighAdsBtn.addEventListener("click", () => {
+  for (const item of detectedAds) {
+    if (item.confidence === "high") selectedAds.add(item.text);
+  }
+  renderAdsPanel();
+});
+
+clearAdsBtn.addEventListener("click", () => {
+  selectedAds.clear();
+  renderAdsPanel();
+});
+
+addCustomAdBtn.addEventListener("click", () => {
+  const value = customAdInput.value.trim();
+  if (!value) return;
+  if (!detectedAds.some((item) => item.text === value)) {
+    detectedAds.unshift({
+      text: value,
+      kind: "custom",
+      confidence: "high",
+      totalCount: 0,
+      fileCount: 0,
+      snippet: "",
+    });
+  }
+  selectedAds.add(value);
+  customAdInput.value = "";
+  renderAdsPanel();
+});
+
+customAdInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    addCustomAdBtn.click();
+  }
+});
+
+// Conversion Flow
+goBtn.addEventListener("click", async () => {
+  if (queue.length === 0) return;
+  goBtn.disabled = true;
+  scanAdsBtn.disabled = true;
+  clearQueueBtn.disabled = true;
+  revokeResults();
+  resultList.replaceChildren();
+  zipButton.hidden = true;
+
+  const options = {
+    mode: modeSelect.value,
+    punct: punctSelect.value,
+    chapters: chaptersSelect.value,
+    removeAds: [...selectedAds],
+  };
+
+  let doneCount = 0;
+  for (const file of queue) {
+    setStatus(`轉換中 (${doneCount + 1}/${queue.length})：${file.name}`);
     const item = document.createElement("li");
     item.textContent = `${file.name} …`;
-    list.append(item);
+    resultList.append(item);
+
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const epub = file.name.toLowerCase().endsWith(".txt")
-        ? await txtToEpub(file.name, bytes, options)
-        : await epubToEpub(bytes, options);
-      const name = downloadName(file.name, options.mode);
-      const blob = new Blob([epub], { type: "application/epub+zip" });
-      results.push({ name, blob });
+      const arrayBuffer = await file.arrayBuffer();
+      let converted;
+      try {
+        converted = await runWorker(
+          { type: "convert", filename: file.name, bytes: arrayBuffer, options },
+          [arrayBuffer],
+        );
+      } catch {
+        const bytes = new Uint8Array(arrayBuffer);
+        const isTxt = file.name.toLowerCase().endsWith(".txt");
+        const res = isTxt
+          ? await txtToEpubWithInfo(file.name, bytes, options)
+          : await epubToEpubWithInfo(bytes, options);
+        converted = {
+          name: downloadName(file.name, options.mode),
+          bytes: res.bytes,
+          info: {
+            encoding: res.encoding || "EPUB",
+            chapters: res.chapters,
+            title: res.title,
+            author: res.author || "",
+          },
+        };
+      }
+
+      const blob = new Blob([converted.bytes], { type: "application/epub+zip" });
+      const url = URL.createObjectURL(blob);
+      results.push({ name: converted.name, blob, url });
+
       const link = document.createElement("a");
-      link.href = URL.createObjectURL(blob);
-      link.download = name;
-      link.textContent = name;
-      item.replaceChildren(link);
+      link.href = url;
+      link.download = converted.name;
+      link.textContent = converted.name;
+
+      const meta = document.createElement("span");
+      meta.className = "result-meta";
+      const parts = [converted.info.encoding, `${converted.info.chapters} 章`, formatBytes(blob.size)];
+      if (converted.info.author) parts.unshift(converted.info.author);
+      meta.textContent = parts.join(" · ");
+
+      item.replaceChildren(link, meta);
     } catch (error) {
       item.textContent = `${file.name}：${error.message || error}`;
       item.className = "error";
     }
+    doneCount++;
   }
+
   zipButton.hidden = results.length === 0;
-  go.disabled = false;
+  setStatus(`完成：共處理 ${queue.length} 個檔案，成功 ${results.length} 個。`);
+  clearQueueBtn.disabled = false;
+  renderQueue();
 });
 
+function uniqueZipName(name, used) {
+  if (!used.has(name.toLowerCase())) {
+    used.add(name.toLowerCase());
+    return name;
+  }
+  const stem = name.replace(/\.epub$/i, "");
+  let n = 2;
+  while (used.has(`${stem} (${n}).epub`.toLowerCase())) n++;
+  const candidate = `${stem} (${n}).epub`;
+  used.add(candidate.toLowerCase());
+  return candidate;
+}
+
 zipButton.addEventListener("click", async () => {
-  const zip = new JSZip();
-  for (const result of results) zip.file(result.name, result.blob);
-  const blob = await zip.generateAsync({ type: "blob" });
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = "epubcc.zip";
-  link.click();
+  if (!results.length) return;
+  zipButton.disabled = true;
+  const originalText = zipButton.textContent;
+  zipButton.textContent = "正在打包 zip…";
+  try {
+    const zip = new JSZip();
+    const used = new Set();
+    for (const result of results) {
+      zip.file(uniqueZipName(result.name, used), result.blob, { compression: "STORE" });
+    }
+    const blob = await zip.generateAsync({ type: "blob" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "epubcc.zip";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } finally {
+    zipButton.disabled = false;
+    zipButton.textContent = originalText;
+  }
 });

@@ -2,10 +2,21 @@
 // thirty HORIZONTAL ELLIPSIS characters (U+2026), then the title on the next line.
 export const CHAPTER_SEPARATOR = "\u2026".repeat(30);
 
-const NUMBER = "[0-9０-９零〇一二三四五六七八九十百千万兩两]+";
-const UNIT = "章回节節卷部集篇话話幕";
-const HEADING = new RegExp(
-  `^(?:【|（|\\()?第${NUMBER}[${UNIT}][^。！？\\n]{0,24}(?:】|）|\\))?$`,
+const NUMBER = "[0-9０-９零〇一二三四五六七八九十百千万萬兩两壹贰貳叁參肆伍陆陸柒捌玖拾佰仟]+";
+const OPEN_BRACKET = "(?:【|（|\\()?";
+const CLOSE_BRACKET = "(?:】|）|\\))?";
+
+// Primary units (章/回/卷) rarely start prose sentences directly, so allow optional title without space.
+// Secondary units (节/節/部/集/篇/话/話/幕) require end-of-line, closing bracket, or a separator
+// so sentences like "第二节课下课铃响的时候——" or "第一部电影拍完的时候" don't split chapters.
+const PRIMARY_HEADING = new RegExp(
+  `^${OPEN_BRACKET}第\\s*${NUMBER}\\s*[章回卷](?:[\\s:：、\\-—–·.．][^。！？\\n]{0,30}|[^。！？，、；“”\\n]{0,20})?${CLOSE_BRACKET}$`,
+);
+const SECONDARY_HEADING = new RegExp(
+  `^${OPEN_BRACKET}第\\s*${NUMBER}\\s*[节節部集篇话話幕](?:$|[】）)]|[\\s:：、\\-—–·.．][^。！？\\n]{0,30}${CLOSE_BRACKET}$)`,
+);
+const SPECIAL_HEADING = new RegExp(
+  `^${OPEN_BRACKET}(?:楔子|序章|序幕|序言|引子|尾声|尾聲|终章|終章|后记|後記|番外(?:[\\s:：、\\-—–·0-9０-９一二三四五六七八九十百千万萬兩两][^。！？\\n]{0,24})?)${CLOSE_BRACKET}$`,
 );
 
 export function splitChapters(text, fallbackTitle, mode = "auto") {
@@ -55,8 +66,9 @@ function keepChaptersWithText(chapters) {
   return kept;
 }
 
-function isHeading(line) {
-  return line.length > 0 && line.length <= 40 && HEADING.test(line);
+export function isHeading(line) {
+  if (line.length === 0 || line.length > 40) return false;
+  return PRIMARY_HEADING.test(line) || SECONDARY_HEADING.test(line) || SPECIAL_HEADING.test(line);
 }
 
 function hasTextBeforeNextHeading(lines, index) {
@@ -83,11 +95,12 @@ function splitHeadings(text, fallbackTitle) {
     const trimmed = lines[i].trim();
     // Chapter after chapter, with nothing between them, is a list. A heading
     // that has any text before the next heading is a real chapter.
-    if (isHeading(trimmed) && !hasTextBeforeNextHeading(lines, i)) {
+    const heading = isHeading(trimmed);
+    if (heading && !hasTextBeforeNextHeading(lines, i)) {
       buf.push(lines[i]);
       continue;
     }
-    if (isHeading(trimmed)) {
+    if (heading) {
       flush();
       title = trimmed;
       continue;
