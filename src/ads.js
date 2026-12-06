@@ -136,12 +136,12 @@ export function createAdScanner() {
         upsertGlobal(promotedLines, line, "line", idx, info.count, line);
         continue;
       }
-      if (info.count >= 3 || (hasAdSignal(line) && isStandaloneAdLine(line))) {
+      if (info.count >= 3 || (info.count >= 2 && hasAdSignal(line) && isStandaloneAdLine(line))) {
         upsertGlobal(promotedLines, line, "line", idx, info.count, line);
         continue;
       }
-      // Track boundary lines and short lines for cross-batch boilerplate detection
-      if ((info.boundary || line.length <= 80) && seenOnceLines.size < MAX_SEEN_ONCE) {
+      // Track boundary lines, short lines, and standalone ad-signal lines for cross-batch repeat detection
+      if ((info.boundary || line.length <= 80 || (hasAdSignal(line) && isStandaloneAdLine(line))) && seenOnceLines.size < MAX_SEEN_ONCE) {
         seenOnceLines.set(detachString(line), { fileIndex: idx, count: info.count });
       }
     }
@@ -173,7 +173,7 @@ export function createAdScanner() {
         upsertGlobal(promotedBrackets, span, "inline", idx, info.count, info.snippet);
         continue;
       }
-      if (info.count >= 3 || hasAdSignal(span)) {
+      if (info.count >= 3 || (info.count >= 2 && hasAdSignal(span))) {
         upsertGlobal(promotedBrackets, span, "inline", idx, info.count, info.snippet);
         continue;
       }
@@ -249,7 +249,7 @@ export function createAdScanner() {
       });
     }
 
-    // Pass 3: Seed-and-extend on stored anchor context samples
+    // Pass 3: Seed-and-extend on stored anchor context samples (only repeated anchors: >=2 occurrences or >=2 files)
     for (const group of anchorGroups.values()) {
       if (group.totalCount >= 2) {
         const extended = extendAnchorSamples(group);
@@ -261,18 +261,6 @@ export function createAdScanner() {
             totalCount: extended.totalCount,
             fileCount: extended.fileCount,
             snippet: extended.snippet,
-          });
-        }
-      } else if (group.samples.length === 1) {
-        const s = group.samples[0];
-        if (!highMap.has(s.token)) {
-          highMap.set(s.token, {
-            text: s.token,
-            kind: "inline",
-            confidence: "high",
-            totalCount: 1,
-            fileCount: 1,
-            snippet: s.snippet,
           });
         }
       }

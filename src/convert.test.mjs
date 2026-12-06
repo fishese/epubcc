@@ -226,6 +226,8 @@ test("ad scanner detects single-file inline watermarks and cross-batch boilerpla
     "叶秋笑了笑站名 www.site.com抬手点烟。",
     "苏沐橙点点头站名 www.site.com说道：“走吧。”",
     "【笔趣阁 www.biquge.cc】正文继续。",
+    "【笔趣阁 www.biquge.cc】下一段。",
+    "他随手搜了一下 www.once-only.com 就关掉了。",
   ].join("\n");
   const fileB = [
     "◇本文由精校书网收集整理制作◇",
@@ -241,6 +243,8 @@ test("ad scanner detects single-file inline watermarks and cross-batch boilerpla
   assert.ok(texts.includes("◇本文由精校书网收集整理制作◇"), `expected header boilerplate in ${JSON.stringify(texts)}`);
   assert.ok(texts.includes("站名 www.site.com"), `expected inline watermark in ${JSON.stringify(texts)}`);
   assert.ok(texts.includes("【笔趣阁 www.biquge.cc】"), `expected bracketed ad in ${JSON.stringify(texts)}`);
+  // One-off mentions (totalCount === 1 && fileCount === 1) must NOT be flagged
+  assert.equal(texts.some((t) => t.includes("once-only.com")), false);
 
   const stripped = stripAds(fileA, ["◇本文由精校书网收集整理制作◇", "站名 www.site.com"]);
   assert.equal(stripped.includes("精校书网"), false);
