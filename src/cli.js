@@ -107,16 +107,36 @@ export async function saveAdsLibrary(filePath, phrases) {
   return unique;
 }
 
+function fitTerminalWidth(message) {
+  const cols = process.stdout.columns || 100;
+  const maxWidth = Math.max(20, cols - 2);
+  let width = 0;
+  let out = "";
+  for (const ch of message) {
+    const code = ch.codePointAt(0);
+    const charWidth = code > 0xff ? 2 : 1;
+    if (width + charWidth > maxWidth - 1) {
+      return `${out}…`;
+    }
+    out += ch;
+    width += charWidth;
+  }
+  return out;
+}
+
 function createProgressWriter(io) {
   const isTty = !io?.log && Boolean(process.stdout.isTTY);
-  let lastLen = 0;
+  let lastWidth = 0;
 
   return {
     update(message) {
       if (isTty) {
-        const padded = message.length < lastLen ? message + " ".repeat(lastLen - message.length) : message;
-        lastLen = message.length;
-        process.stdout.write(`\r${padded}`);
+        const fitted = fitTerminalWidth(message);
+        let width = 0;
+        for (const ch of fitted) width += ch.codePointAt(0) > 0xff ? 2 : 1;
+        const pad = width < lastWidth ? " ".repeat(lastWidth - width) : "";
+        lastWidth = width;
+        process.stdout.write(`\r${fitted}${pad}`);
       } else if (io?.progress) {
         io.progress(message);
       } else {
@@ -125,8 +145,8 @@ function createProgressWriter(io) {
     },
     done(finalMessage) {
       if (isTty) {
-        if (lastLen > 0) process.stdout.write(`\r${" ".repeat(lastLen)}\r`);
-        lastLen = 0;
+        if (lastWidth > 0) process.stdout.write(`\r${" ".repeat(lastWidth)}\r`);
+        lastWidth = 0;
       }
       if (finalMessage) (io?.log || console.log)(finalMessage);
     },
@@ -212,7 +232,7 @@ async function mergeAndRemoveDir(srcDir, dstDir) {
   }
 }
 
-async function renameSubdirsBottomUp(rootDirs, mode, dryRun, log) {
+async function renameSubdirsBottomUp(rootDirs, mode, dryRun, log, warn) {
   const subdirs = await collectSubdirsBottomUp(rootDirs, true);
   let renamed = 0;
   for (const dirPath of subdirs) {
@@ -229,14 +249,18 @@ async function renameSubdirsBottomUp(rootDirs, mode, dryRun, log) {
     }
 
     try {
-      await fs.access(targetPath);
-      await mergeAndRemoveDir(dirPath, targetPath);
-      log(`已合併資料夾：${base} -> ${converted}`);
-      renamed++;
-    } catch {
-      await fs.rename(dirPath, targetPath);
-      log(`已重命名資料夾：${base} -> ${converted}`);
-      renamed++;
+      try {
+        await fs.access(targetPath);
+        await mergeAndRemoveDir(dirPath, targetPath);
+        log(`已合併資料夾：${base} -> ${converted}`);
+        renamed++;
+      } catch {
+        await fs.rename(dirPath, targetPath);
+        log(`已重命名資料夾：${base} -> ${converted}`);
+        renamed++;
+      }
+    } catch (err) {
+      (warn || log)(`略過資料夾重命名（保留原名）：${dirPath} — ${err.message || err}`);
     }
   }
   return renamed;
@@ -261,8 +285,10 @@ function buildTargetPath(fileEntry, opts) {
 let tempCounter = 0;
 
 async function atomicWriteFile(targetPath, bytes) {
-  await fs.mkdir(path.dirname(targetPath), { recursive: true });
-  const tmpPath = `${targetPath}.epubcc.tmp.${process.pid}.${++tempCounter}`;
+  const dir = path.dirname(targetPath);
+  await fs.mkdir(dir, { recursive: true });
+  // Keep temp filename short so long Chinese paths don't exceed Windows MAX_PATH
+  const tmpPath = path.join(dir, `.epubcc.${process.pid}.${++tempCounter}.tmp`);
   try {
     await fs.writeFile(tmpPath, bytes);
     const stat = await fs.stat(tmpPath);
@@ -477,17 +503,31 @@ export async function runCli(argv, io = {}) {
         ? await txtToEpubWithInfo(path.basename(entry.filePath), raw, convOptions)
         : await epubToEpubWithInfo(raw, convOptions);
 
-      await atomicWriteFile(targetPath, result.bytes);
+      let finalTargetPath = targetPath;
+      try {
+        await atomicWriteFile(finalTargetPath, result.bytes);
+      } catch (writeErr) {
+        // If converted filename fails OS path validation, fall back to original filename stem
+        const fallbackName = `${path.basename(entry.filePath).replace(/\.(txt|epub)$/i, "")}.epub`;
+        const fallbackPath = path.join(path.dirname(targetPath), fallbackName);
+        if (canonicalPath(fallbackPath) !== canonicalPath(targetPath)) {
+          await atomicWriteFile(fallbackPath, result.bytes);
+          finalTargetPath = fallbackPath;
+        } else {
+          throw writeErr;
+        }
+      }
 
-      if (opts.deleteSource && !samePath) {
-        const verifyStat = await fs.stat(targetPath);
+      const finalSamePath = canonicalPath(entry.filePath) === canonicalPath(finalTargetPath);
+      if (opts.deleteSource && !finalSamePath) {
+        const verifyStat = await fs.stat(finalTargetPath);
         if (verifyStat.size > 0) {
           await fs.unlink(entry.filePath);
         }
       }
 
       const info = isTxt ? `${result.encoding} · ${result.chapters} 章` : `${result.chapters} 章`;
-      progress.done(`[${i + 1}/${totalWork}] 完成：${targetPath}（${info}）`);
+      progress.done(`[${i + 1}/${totalWork}] 完成：${finalTargetPath}（${info}）`);
       converted++;
     } catch (error) {
       progress.done();
@@ -499,7 +539,7 @@ export async function runCli(argv, io = {}) {
   // Convert subfolder names bottom-up when converting in-place (not --out-dir)
   let renamedDirs = 0;
   if (opts.convertDirs && !opts.outDir && rootDirs.length > 0 && opts.recursive) {
-    renamedDirs = await renameSubdirsBottomUp(rootDirs, opts.mode, opts.dryRun, log);
+    renamedDirs = await renameSubdirsBottomUp(rootDirs, opts.mode, opts.dryRun, log, warn);
   }
 
   log(`\n統計：成功 ${converted}、略過 ${skipped}、失敗 ${errors}` + (renamedDirs ? `、重命名資料夾 ${renamedDirs}` : ""));

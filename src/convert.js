@@ -23,14 +23,36 @@ function getConverter(mode) {
 }
 
 export function convertText(text, mode = DEFAULT_MODE) {
-  return getConverter(mode)(text);
+  const input = String(text ?? "");
+  const converter = getConverter(mode);
+  try {
+    return converter(input);
+  } catch {
+    // Fallback codepoint-by-codepoint so any unconvertible character stays as-is
+    let out = "";
+    for (const ch of input) {
+      try {
+        out += converter(ch);
+      } catch {
+        out += ch;
+      }
+    }
+    return out;
+  }
+}
+
+function sanitizeOsName(name) {
+  return name
+    .replace(/[\u0000-\u001f\\/:*?"<>|]/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/[. ]+$/g, "")
+    .trim();
 }
 
 export function convertPathSegment(name, mode = DEFAULT_MODE) {
-  return convertText(name, mode)
-    .replace(/[\\/:*?"<>|]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  const converted = sanitizeOsName(convertText(name, mode));
+  if (converted) return converted;
+  return sanitizeOsName(String(name ?? ""));
 }
 
 export function downloadName(filename, mode = DEFAULT_MODE) {

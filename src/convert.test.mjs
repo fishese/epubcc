@@ -23,6 +23,9 @@ test("four conversion modes handle phrasing, 吃/喫, and regional glyphs", () =
   assert.equal(convertText("后来王后说后来", "twp"), "後來王后說後來");
   assert.equal(downloadName("后来王后.txt", "hk"), "後來王后.epub");
   assert.equal(downloadName("Notes.epub", "hk"), "Notes.epub");
+  // Unusual / non-Chinese / rare CJK / emoji characters stay intact; OS-illegal chars & trailing dots are sanitized
+  assert.equal(downloadName("《全职高手》✨𠀀★日本語... .txt", "hk"), "《全職高手》✨𠀀★日本語.epub");
+  assert.equal(downloadName("a\u0000b\u001fc.txt", "hk"), "a b c.epub");
 });
 
 test("unicode and Chinese encodings decode reliably including BOM-less edge cases", () => {
