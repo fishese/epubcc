@@ -27,7 +27,7 @@ export function parseArgs(argv) {
     scanAds: false,
     adsLibraryPath: DEFAULT_ADS_LIBRARY_PATH,
     useAdsLibrary: true,
-    batchSize: 50,
+    batchSize: 1000,
     force: false,
     skipEpub: false,
     yes: false,
@@ -80,7 +80,7 @@ export const HELP_TEXT = `用法：epubcc [選項] <檔案或資料夾...>
   --scan-ads                    先掃描 TXT 重複廣告／浮水印，經確認後才移除並存入字詞庫
   --ads-library <路徑>          指定已確認移除字詞庫 JSON 路徑（預設：ads-library.json）
   --no-ads-library              不使用也不寫入已確認移除字詞庫
-  --batch-size <數量>           每批處理的檔案上限，避免大型資料夾佔用過多記憶體（預設：50，0 為不分批）
+  --batch-size <數量>           每批處理的檔案上限，避免大型資料夾佔用過多記憶體（預設：1000，0 為不分批）
   --skip-epub                   略過所有未標記的現有 EPUB，只轉 TXT
   --force                       強制重新轉換已含 epubcc 標記的 EPUB
   -y, --yes                     遇到未標記 EPUB 時不詢問直接轉換
