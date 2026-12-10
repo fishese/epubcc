@@ -315,6 +315,46 @@ async function promptLine(question, io) {
   }
 }
 
+export function parseAdSelection(answer, candidates) {
+  if (!answer || !answer.trim()) return [];
+  const chosen = new Set();
+  const excluded = new Set();
+
+  for (const rawToken of answer.trim().split(/[\s,，]+/)) {
+    if (!rawToken) continue;
+    const token = rawToken.toLowerCase();
+    if (token === "h") {
+      for (const c of candidates) {
+        if (c.confidence === "high") chosen.add(c.text);
+      }
+      continue;
+    }
+    const excludeMatch = token.match(/^-(\d+)(?:-(\d+))?$/);
+    if (excludeMatch) {
+      const a = Number(excludeMatch[1]);
+      const b = excludeMatch[2] ? Number(excludeMatch[2]) : a;
+      for (let n = Math.min(a, b); n <= Math.max(a, b); n++) {
+        if (candidates[n - 1]) excluded.add(candidates[n - 1].text);
+      }
+      continue;
+    }
+    const range = token.match(/^(\d+)-(\d+)$/);
+    if (range) {
+      const a = Number(range[1]);
+      const b = Number(range[2]);
+      for (let n = Math.min(a, b); n <= Math.max(a, b); n++) {
+        if (candidates[n - 1]) chosen.add(candidates[n - 1].text);
+      }
+    } else if (/^\d+$/.test(token)) {
+      const n = Number(token);
+      if (candidates[n - 1]) chosen.add(candidates[n - 1].text);
+    }
+  }
+
+  for (const text of excluded) chosen.delete(text);
+  return [...chosen];
+}
+
 async function selectAdsInteractive(txtEntries, savedPhrases, io, log, progress) {
   const scanner = createAdScanner();
   const total = txtEntries.length;
@@ -348,28 +388,10 @@ async function selectAdsInteractive(txtEntries, savedPhrases, io, log, progress)
     log(`  [${idx + 1}] (${badge} | ${scope}) ${c.text}`);
   });
   const answer = await promptLine(
-    "輸入要移除的編號（例如 1,3-5，輸入 h 全選高機率，直接 Enter 不移除）：",
+    "輸入要移除的編號（例如 1,3-5 或 h,8；h 為高機率，-編號可排除，直接 Enter 不移除）：",
     io,
   );
-  if (!answer) return [];
-  if (answer.toLowerCase() === "h") {
-    return candidates.filter((c) => c.confidence === "high").map((c) => c.text);
-  }
-  const chosen = new Set();
-  for (const token of answer.split(/[\s,，]+/)) {
-    const range = token.match(/^(\d+)-(\d+)$/);
-    if (range) {
-      const a = Number(range[1]);
-      const b = Number(range[2]);
-      for (let n = Math.min(a, b); n <= Math.max(a, b); n++) {
-        if (candidates[n - 1]) chosen.add(candidates[n - 1].text);
-      }
-    } else if (/^\d+$/.test(token)) {
-      const n = Number(token);
-      if (candidates[n - 1]) chosen.add(candidates[n - 1].text);
-    }
-  }
-  return [...chosen];
+  return parseAdSelection(answer, candidates);
 }
 
 export async function runCli(argv, io = {}) {

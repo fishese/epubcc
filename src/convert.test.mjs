@@ -6,7 +6,7 @@ import test from "node:test";
 import JSZip from "jszip";
 import { scanBatchAds, stripAds } from "./ads.js";
 import { CHAPTER_SEPARATOR, splitChapters } from "./chapters.js";
-import { runCli } from "./cli.js";
+import { parseAdSelection, runCli } from "./cli.js";
 import { convertText, DEFAULT_MODE, downloadName } from "./convert.js";
 import { epubToEpub, inspectEpubMeta, txtToEpub, txtToEpubWithInfo } from "./epub.js";
 import { horizontalPunct, verticalParts, verticalPunct } from "./punct.js";
@@ -250,6 +250,19 @@ test("ad scanner detects single-file inline watermarks and cross-batch boilerpla
   assert.equal(stripped.includes("精校书网"), false);
   assert.equal(stripped.includes("站名 www.site.com"), false);
   assert.match(stripped, /叶秋笑了笑抬手点烟。/);
+});
+
+test("parseAdSelection allows combining h with individual numbers, ranges, and exclusions", () => {
+  const candidates = [
+    { text: "high1", confidence: "high" },
+    { text: "high2", confidence: "high" },
+    { text: "low1", confidence: "review" },
+    { text: "low2", confidence: "review" },
+    { text: "low3", confidence: "review" },
+  ];
+  assert.deepEqual(parseAdSelection("h, 3", candidates), ["high1", "high2", "low1"]);
+  assert.deepEqual(parseAdSelection("H 4-5", candidates), ["high1", "high2", "low2", "low3"]);
+  assert.deepEqual(parseAdSelection("h, -2, 3", candidates), ["high1", "low1"]);
 });
 
 test("CLI converts recursively with Chinese paths, renames subfolders, safely deletes sources, and skips marked EPUBs", async () => {
