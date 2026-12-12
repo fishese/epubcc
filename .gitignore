@@ -6,3 +6,4 @@ sample/*
 *.epub
 *.txt
 ads-library.json
+local/

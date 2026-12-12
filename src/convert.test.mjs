@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import JSZip from "jszip";
-import { scanBatchAds, stripAds } from "./ads.js";
+import { isLibraryAdPhrase, scanBatchAds, selectSafeLibraryPhrases, stripAds, stripKnownAds } from "./ads.js";
 import { CHAPTER_SEPARATOR, splitChapters } from "./chapters.js";
 import { parseAdSelection, runCli } from "./cli.js";
 import { convertText, DEFAULT_MODE, downloadName } from "./convert.js";
@@ -85,7 +85,200 @@ test("txt chapters handle ellipsis, headings, 萬, spaces, special headings, and
     headings.map((c) => c.title),
     ["楔子", "第 1 回 出发", "第一萬章 終局", "番外一 日常"],
   );
+  const english = splitChapters("前言文字\n\nChapter 1\nHello\n\n第1章 开始\n走", "书", "heading");
+  assert.deepEqual(
+    english.map((c) => c.title),
+    ["书", "Chapter 1", "第1章 开始"],
+  );
   assert.match(headings[1].body, /第二节课下课铃响的时候/);
+});
+
+function padChapter(seed, minLen = 140) {
+  let out = seed;
+  while (out.length < minLen) out += "正文内容继续推进，情节自然展开。";
+  return out;
+}
+
+test("bare Arabic numbers paired with a same-number title use the titled line", () => {
+  const text = [
+    "1、标题一（修）",
+    padChapter("第一章正文开始。"),
+    "",
+    "2",
+    "",
+    "2、标题二（修）",
+    padChapter("第二章正文开始。"),
+    "",
+    "3",
+    "",
+    "3. 标题三",
+    padChapter("第三章正文开始。"),
+    "",
+    "4",
+    "",
+    "4 标题四",
+    padChapter("第四章正文开始。"),
+  ].join("\n");
+  const chapters = splitChapters(text, "测试小说");
+  assert.deepEqual(
+    chapters.map((c) => c.title),
+    ["1、标题一（修）", "2、标题二（修）", "3. 标题三", "4 标题四"],
+  );
+  assert.equal(chapters[0].body.includes("\n2"), false);
+  assert.match(chapters[1].body, /^第二章正文开始/);
+});
+
+test("comma after 第章 and watermark headings are chapters, short lines between them are not", () => {
+  const numbered = ["　　第001章，开端", padChapter("正文开始。"), "短句", padChapter("继续写。")];
+  for (let i = 2; i <= 12; i++) {
+    numbered.push(`第${String(i).padStart(3, "0")}章，标题${i}`, "短句", padChapter(`第${i}段。`));
+  }
+  assert.deepEqual(
+    splitChapters(numbered.join("\n"), "书").map((c) => c.title),
+    ["第001章，开端", ...Array.from({ length: 11 }, (_, i) => `第${String(i + 2).padStart(3, "0")}章，标题${i + 2}`)],
+  );
+
+  const arabic = [];
+  for (let i = 1; i <= 8; i++) {
+    arabic.push(`${String(i).padStart(3, "0")} 章节标题${i}`);
+    arabic.push("    他停下来，这事急不得");
+    arabic.push(padChapter(`第${i}段正文。`));
+  }
+  assert.deepEqual(
+    splitChapters(arabic.join("\n"), "书").map((c) => c.title),
+    Array.from({ length: 8 }, (_, i) => `${String(i + 1).padStart(3, "0")} 章节标题${i + 1}`),
+  );
+
+  const watermark = [];
+  for (let i = 1; i <= 6; i++) {
+    watermark.push(` [www.example.com]、第${"一二三四五六"[i - 1]}章`);
+    watermark.push("他没有答话");
+    watermark.push(padChapter("正文。"));
+  }
+  const watermarkTitles = splitChapters(watermark.join("\n"), "书").map((c) => c.title);
+  assert.deepEqual(watermarkTitles, ["一", "二", "三", "四", "五", "六"].map((n) => `[www.example.com]、第${n}章`));
+});
+
+test("a volume label in front of 第章 is still a chapter", () => {
+  const text = [
+    "第一篇试炼第一章出发",
+    padChapter("上路。"),
+    "第一篇试炼第二章进城",
+    padChapter("进城。"),
+    "正文卷 第3章 休息",
+    padChapter("过夜。"),
+    "第一篇试炼第四章准备好了吗？",
+    padChapter("再走。"),
+    "第一篇试炼第五章罗哥，你好",
+    padChapter("见面。"),
+    "正文卷 第6章 针到病除。",
+    padChapter("看完。"),
+    "正文卷 第7章 临走前。（三更）",
+    padChapter("离开。"),
+    "第一篇试炼第八章天价悬赏",
+    padChapter("标价。"),
+    "第一篇试炼第九章“编号”",
+    padChapter("核对。"),
+    "第一篇里，他提到第一章已经写完。",
+    padChapter("这句话留在正文里。"),
+  ].join("\n");
+  const chapters = splitChapters(text, "书");
+  assert.deepEqual(
+    chapters.map((chapter) => chapter.title),
+    [
+      "第一篇试炼第一章出发",
+      "第一篇试炼第二章进城",
+      "正文卷 第3章 休息",
+      "第一篇试炼第四章准备好了吗？",
+      "第一篇试炼第五章罗哥，你好",
+      "正文卷 第6章 针到病除。",
+      "正文卷 第7章 临走前。（三更）",
+      "第一篇试炼第八章天价悬赏",
+      "第一篇试炼第九章“编号”",
+    ],
+  );
+  assert.match(chapters.at(-1).body, /第一章已经写完/);
+});
+
+test("a title bracket after 第章 is a separator even when the title has punctuation", () => {
+  const text = [
+    "第1章 启程",
+    padChapter("第一段。"),
+    "第4章《远方，来信》",
+    padChapter("第二段。"),
+    "第五章《准备好了吗？》",
+    padChapter("第三段。"),
+    "第6章「是巧合吗？」",
+    padChapter("第四段。"),
+  ].join("\n");
+  assert.deepEqual(
+    splitChapters(text, "书").map((c) => c.title),
+    ["第1章 启程", "第4章《远方，来信》", "第五章《准备好了吗？》", "第6章「是巧合吗？」"],
+  );
+});
+
+test("a three-digit title may start with 天", () => {
+  const parts = [];
+  for (let n = 297; n <= 300; n++) {
+    parts.push(n === 299 ? "299天边来客" : `${n} 章节${n}`, padChapter("正文。"));
+  }
+  assert.ok(splitChapters(parts.join("\n"), "书").some((c) => c.title === "299天边来客"));
+});
+
+test("a number glued to Latin letters is still a chapter", () => {
+  const parts = [];
+  for (let n = 190; n <= 193; n++) {
+    parts.push(n === 192 ? "192ABO：标题" : `${n} 章节${n}`, padChapter("正文。"));
+  }
+  assert.ok(splitChapters(parts.join("\n"), "书").some((c) => c.title.startsWith("192ABO")));
+});
+
+test("a numbered title glued to the number is still a chapter", () => {
+  const parts = [];
+  for (let n = 636; n <= 647; n++) {
+    const title = n === 640 ? `${n}一句。标题【二更】` : n % 2 === 0 ? `${n} 章节${n}` : `${n}标题【一更】`;
+    parts.push(title, padChapter(`第${n}章正文。`));
+  }
+  parts.push("8在他已经说完了。", padChapter("这不是新的一章。"));
+  assert.deepEqual(
+    splitChapters(parts.join("\n"), "书").map((c) => c.title),
+    [
+      "636 章节636",
+      "637标题【一更】",
+      "638 章节638",
+      "639标题【一更】",
+      "640一句。标题【二更】",
+      "641标题【一更】",
+      "642 章节642",
+      "643标题【一更】",
+      "644 章节644",
+      "645标题【一更】",
+      "646 章节646",
+      "647标题【一更】",
+    ],
+  );
+});
+
+test("a stray higher number inside a chapter does not skip the following numbered titles", () => {
+  // After chapter 58, a short line that starts with 82 used to become the next
+  // chapter. 59, 60, … were then dropped until the numbers climbed past 82.
+  const parts = [];
+  for (let i = 1; i <= 70; i++) {
+    parts.push(`${i}、章节标题${i}`);
+    parts.push(padChapter(`第${i}部分的正文叙述。`));
+    if (i === 58) {
+      parts.push("82 临时统计");
+      parts.push(padChapter("统计写在第五十八章里面，不是新的一章。"));
+    }
+  }
+  const chapters = splitChapters(parts.join("\n"), "序号测试");
+  assert.deepEqual(
+    chapters.map((c) => c.title),
+    Array.from({ length: 70 }, (_, i) => `${i + 1}、章节标题${i + 1}`),
+  );
+  assert.equal(chapters.some((c) => c.title.startsWith("82")), false);
+  assert.match(chapters[57].body, /82 临时统计/);
+  assert.equal(chapters[58].title, "59、章节标题59");
 });
 
 test("chapter lists with no text between entries stay out of the chapter sequence", () => {
@@ -250,6 +443,104 @@ test("ad scanner detects single-file inline watermarks and cross-batch boilerpla
   assert.equal(stripped.includes("精校书网"), false);
   assert.equal(stripped.includes("站名 www.site.com"), false);
   assert.match(stripped, /叶秋笑了笑抬手点烟。/);
+});
+
+test("signature ad strip removes inline and obfuscated watermarks without touching prose", () => {
+  const source = [
+    "他抬手打了一个响指。",
+    "（本章未完，请点击下一页继续阅读）",
+    "他打开 w w w . example . c o m 就离开。",
+    "地址：ｘｘｘ．ｃｏｍ之后继续。",
+    "备用 example [dot] com 记在这里。",
+    "【笔趣阁】正文继续。",
+    "【天官赐福】不是广告。",
+    "第二节课下课铃响的时候——",
+    "他说：“请记住我。”",
+    "声明：我喜欢你。",
+    "他说精校过这一段。",
+    "最快更新没有广告这句话。",
+  ].join("\n");
+  const library = [
+    "他抬手打了一个响指。",
+    "叶秋笑了笑站名 www.site.com抬手点烟。",
+    "泽虎读书(ZEHU520.COM)",
+    "（本章未完，请点击下一页继续阅读）",
+  ];
+  const safe = selectSafeLibraryPhrases(library);
+  assert.equal(safe.includes("他抬手打了一个响指。"), false);
+  assert.equal(safe.includes("叶秋笑了笑站名 www.site.com抬手点烟。"), false);
+  assert.equal(safe.includes("泽虎读书(ZEHU520.COM)"), true);
+  const { text, matches } = stripKnownAds(source, library);
+  assert.match(text, /他抬手打了一个响指。/);
+  assert.equal(text.includes("本章未完"), false);
+  assert.equal(text.includes("example"), false);
+  assert.equal(text.includes("ｘｘｘ"), false);
+  assert.equal(text.includes("笔趣阁"), false);
+  assert.match(text, /他打开 就离开。/);
+  assert.match(text, /地址：之后继续。/);
+  assert.match(text, /备用 记在这里。/);
+  assert.match(text, /正文继续。/);
+  assert.match(text, /【天官赐福】不是广告。/);
+  assert.match(text, /第二节课下课铃响的时候——/);
+  assert.match(text, /他说：“请记住我。”/);
+  assert.match(text, /声明：我喜欢你。/);
+  assert.match(text, /他说精校过这一段。/);
+  assert.match(text, /最快更新没有广告这句话。/);
+  assert.ok(matches.length >= 4);
+});
+
+test("a site name glued to a paragraph is cut off and the paragraph stays", () => {
+  const story = "    三k小说网，http:///随着远方来信揭晓，他的名字也终于明白了。";
+  const source = [
+    story,
+    "脚下一个踉跄，.。全本小说网",
+    "阳光照耀下闪烁着万道光芒。全本小说网",
+    "无错章节将持续在小说网更新,站内无任何广告。",
+  ].join("\n");
+  assert.equal(isLibraryAdPhrase(story.trim()), false);
+  const { text } = stripKnownAds(source, [story.trim()]);
+  assert.match(text, /随着远方来信揭晓，他的名字也终于明白了。/);
+  assert.equal(text.includes("三k小说网"), false);
+  assert.equal(text.includes("http"), false);
+  assert.match(text, /脚下一个踉跄，/);
+  assert.match(text, /闪烁着万道光芒。/);
+  assert.equal(text.includes("全本小说网"), false);
+  assert.match(text, /无错章节将持续在小说网更新/);
+});
+
+test("ads-library phrases are kept or removed case by case", async () => {
+  const raw = await fs.readFile(path.resolve("ads-library.json"), "utf8");
+  const phrases = JSON.parse(raw).phrases;
+  const keep = [
+    "他抬手打了一个响指。",
+    "大部分的时候一直都是他们的首发打野,也就是现在的高振宁.",
+    "【双手打字以示清白】",
+    "首发晋江文学城谢绝转载",
+    "请稍等十分钟，表哥马上就更新！《龙骑战机》，首发！订阅正版，支持表哥！",
+    "（更新了哈！大家多多支持！书友群欢迎大家都加进来，让浪荡知道又多少人在做俺的后盾啊！群号：28163591！群号：28163591！群号：28163591！）",
+    "这本书纵横中文网首发，免费作品，请看盗版的朋友来纵横看吧，只需注册个账号，就可以免费阅读了。大家支持老虎哦！",
+  ];
+  const remove = [
+    "泽虎读书(ZEHU520.COM)",
+    "资源来源于网络，仅作学习交流使用，小说资源版权归原作者所有，文本仅供个人学习和试读，请在下载后24小时内删除，如果喜欢该资源，请购买正版谢谢合作！",
+    "【本站首发，最快更新】",
+    "[八零电子书]",
+    "（本章未完，请翻页）",
+    "[  小月手打]",
+    "作者：优秀的在线阅读网站",
+    "推荐：巫医觉醒手机阅读。",
+  ];
+  for (const phrase of keep) assert.equal(isLibraryAdPhrase(phrase), false, phrase);
+  for (const phrase of remove) assert.equal(isLibraryAdPhrase(phrase), true, phrase);
+  assert.equal(phrases.includes(keep[0]), true);
+  const safe = selectSafeLibraryPhrases(phrases);
+  assert.equal(safe.includes(keep[0]), false);
+  assert.equal(safe.includes(remove[0]), true);
+  const story = "他抬手打了一个响指。叶秋笑了笑站名 www.site.com抬手点烟。";
+  const { text } = stripKnownAds(story, phrases);
+  assert.match(text, /他抬手打了一个响指。/);
+  assert.match(text, /叶秋笑了笑站名 抬手点烟。|叶秋笑了笑站名抬手点烟。/);
+  assert.equal(text.includes("www.site.com"), false);
 });
 
 test("parseAdSelection allows combining h with individual numbers, ranges, and exclusions", () => {
