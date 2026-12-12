@@ -509,8 +509,6 @@ test("a site name glued to a paragraph is cut off and the paragraph stays", () =
 });
 
 test("ads-library phrases are kept or removed case by case", async () => {
-  const raw = await fs.readFile(path.resolve("ads-library.json"), "utf8");
-  const phrases = JSON.parse(raw).phrases;
   const keep = [
     "他抬手打了一个响指。",
     "大部分的时候一直都是他们的首发打野,也就是现在的高振宁.",
@@ -530,6 +528,13 @@ test("ads-library phrases are kept or removed case by case", async () => {
     "作者：优秀的在线阅读网站",
     "推荐：巫医觉醒手机阅读。",
   ];
+  let phrases = [...keep, ...remove];
+  try {
+    const raw = await fs.readFile(path.resolve("ads-library.json"), "utf8");
+    phrases = JSON.parse(raw).phrases;
+  } catch {
+    // ads-library.json is gitignored; fall back to inline fixtures on fresh clones
+  }
   for (const phrase of keep) assert.equal(isLibraryAdPhrase(phrase), false, phrase);
   for (const phrase of remove) assert.equal(isLibraryAdPhrase(phrase), true, phrase);
   assert.equal(phrases.includes(keep[0]), true);
@@ -554,6 +559,31 @@ test("parseAdSelection allows combining h with individual numbers, ranges, and e
   assert.deepEqual(parseAdSelection("h, 3", candidates), ["high1", "high2", "low1"]);
   assert.deepEqual(parseAdSelection("H 4-5", candidates), ["high1", "high2", "low2", "low3"]);
   assert.deepEqual(parseAdSelection("h, -2, 3", candidates), ["high1", "low1"]);
+});
+
+test("volume heading before chapter 1 keeps hierarchy and prose lists do not false-split", () => {
+  const text = [
+    "第一卷 序幕",
+    "",
+    "第一章 出发",
+    "他买了第一册、第二卷",
+    "第一部，她看了三遍！",
+    padChapter("正文继续。"),
+    "",
+    "第二章 抵达",
+    padChapter("结束。"),
+  ].join("\n");
+  const chapters = splitChapters(text, "书", "heading");
+  assert.deepEqual(
+    chapters.map((c) => ({ title: c.title, depth: c.depth })),
+    [
+      { title: "第一卷 序幕", depth: 0 },
+      { title: "第一章 出发", depth: 1 },
+      { title: "第二章 抵达", depth: 1 },
+    ],
+  );
+  assert.match(chapters[1].body, /他买了第一册、第二卷/);
+  assert.match(chapters[1].body, /第一部，她看了三遍！/);
 });
 
 test("CLI converts recursively with Chinese paths, renames subfolders, safely deletes sources, and skips marked EPUBs", async () => {

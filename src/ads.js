@@ -380,7 +380,8 @@ const FOLDED_DOMAIN_RE = new RegExp(
   "g",
 );
 const DOMAIN_HINT_RE =
-  /[A-Za-zＡ-Ｚａ-ｚ]|https?:|www|\[\s*dot\s*\]|\(\s*dot\s*\)|点\s*(?:com|net|cc|la|tw|cn)|點\s*(?:com|net|cc|la|tw|cn)/i;
+  /[.．·・]|https?:|www|\[\s*dot\s*\]|\(\s*dot\s*\)|（\s*dot\s*）|点\s*(?:com|net|org|cc|la|tw|cn|xyz|vip|top|icu|co|tv|hk|me|info)|點\s*(?:com|net|org|cc|la|tw|cn|xyz|vip|top|icu|co|tv|hk|me|info)/i;
+const DOMAIN_HAS_LATIN_RE = /[A-Za-zＡ-Ｚａ-ｚ]/;
 const BRACKET_PAIR_RE =
   /[【〖\[][^【〖\[\]】〗\n]{1,80}[】〗\]]|（[^（）\n]{1,80}）|\([^()\n]{1,80}\)/g;
 const URL_TAIL = "[：:\\s]*(?:https?:\\/\\/\\S+|www\\.\\S+|(?:[A-Za-z0-9-]{2,}\\.)+(?:com|net|org|cc|la|tw|cn|xyz|vip|top)\\S*)?";
@@ -411,6 +412,9 @@ const PHRASE_SPECS = [
   { prefix: "資源來源於網絡", re: /^資源來源於網絡/, max: 8 },
   { prefix: "资源来源于网络", re: /^资源来源于网络/, max: 8 },
 ];
+const PHRASE_QUICK_RE = new RegExp(
+  PHRASE_SPECS.map((s) => s.prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"),
+);
 
 function foldCodePoint(cp, ch) {
   if (cp >= 0xff21 && cp <= 0xff3a) return String.fromCharCode(cp - 0xff21 + 65).toLowerCase();
@@ -470,13 +474,15 @@ function domainSpanAllowed(slice) {
  * Spaced multi-letter words ("end . com") are rejected.
  */
 function dotTokenEnd(line, index) {
-  const rest = line.slice(index);
+  const ch = line[index];
+  if (ch !== "[" && ch !== "(" && ch !== "（") return -1;
+  const rest = line.slice(index, index + 12);
   const match = /^[\[(（]\s*dot\s*[\])）]/i.exec(rest);
   return match ? index + match[0].length : -1;
 }
 
 export function findAdDomainSpans(line) {
-  if (!line || !DOMAIN_HINT_RE.test(line)) return [];
+  if (!line || !DOMAIN_HAS_LATIN_RE.test(line) || !DOMAIN_HINT_RE.test(line)) return [];
   let folded = "";
   const pieces = [];
   for (let i = 0; i < line.length; ) {
@@ -570,6 +576,7 @@ function findBracketSpans(line) {
 }
 
 function findPhraseSpans(line) {
+  if (!PHRASE_QUICK_RE.test(line)) return [];
   const spans = [];
   for (const spec of PHRASE_SPECS) {
     let from = 0;
@@ -633,7 +640,7 @@ function findGluedSiteSpans(line) {
   const spans = [];
   const lead = GLUED_SITE_LEAD_RE.exec(line);
   if (lead) {
-    const start = lead.index + lead[0].lastIndexOf(lead[1]);
+    const start = lead.index + lead[0].indexOf(lead[1]);
     spans.push([start, lead.index + lead[0].length, line.slice(start, lead.index + lead[0].length)]);
   }
   const trail = GLUED_SITE_TRAIL_RE.exec(line);
@@ -699,6 +706,8 @@ function ahoHits(machine, text) {
   return hits;
 }
 
+let cachedLibraryRef = null;
+let cachedLibraryLen = -1;
 let cachedLibraryKey = "";
 let cachedLibraryMachine = null;
 
@@ -788,8 +797,12 @@ export function selectSafeLibraryPhrases(phrases) {
 }
 
 function libraryMachine(phrases) {
+  if (!phrases || phrases.length === 0) return null;
+  if (phrases === cachedLibraryRef && phrases.length === cachedLibraryLen) return cachedLibraryMachine;
   const safe = selectSafeLibraryPhrases(phrases);
   const key = safe.join("\n");
+  cachedLibraryRef = phrases;
+  cachedLibraryLen = phrases.length;
   if (key === cachedLibraryKey && cachedLibraryMachine) return cachedLibraryMachine;
   cachedLibraryKey = key;
   cachedLibraryMachine = safe.length ? buildAho(safe) : null;

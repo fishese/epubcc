@@ -28,14 +28,17 @@ const CJK_NO_SEP_TAIL = new RegExp(
   `^${CJK_OPEN_PREFIX}第\\s*${NUMBER}\\s*[${PRIMARY_UNIT}]([^\\s　:：·・—─\\-、,，.．\\]】）)《【（(\\[「『\\n]+)`,
 );
 const CJK_SPECIAL_HEADING = new RegExp(
-  `^${CJK_OPEN_PREFIX}(?:序章|楔子|终章|終章|后记|後記|尾声|尾聲|番外)(?:[0-9０-９〇零一二两兩三四五六七八九十百千万]{1,4}|篇)?(?:${CJK_SEP}[^\\n]{0,30})?${CJK_CLOSE_SUFFIX}$`,
+  `^${CJK_OPEN_PREFIX}(?:序章|楔子|终章|終章|后记|後記|尾声|尾聲|番外)(?:[0-9０-９〇零一二两兩三四五六七八九十百千万萬]{1,4}|篇)?(?:${CJK_SEP}[^\\n]{0,30})?${CJK_CLOSE_SUFFIX}$`,
 );
 const CJK_EXPLICIT_SEP_HEADING = new RegExp(
   `^${CJK_OPEN_PREFIX}第\\s*${NUMBER}\\s*[${PRIMARY_UNIT}${SECONDARY_UNIT}]${CJK_SEP}+([^\\n]{1,30})$`,
 );
-// Site watermarks sit in front of the real heading: " [www.example.com]、第一章"
+const CJK_SECONDARY_COMMA = new RegExp(
+  `^${CJK_OPEN_PREFIX}第\\s*${NUMBER}\\s*[${SECONDARY_UNIT}][,，]`,
+);
+// Watermark/symbol prefix before a chapter heading: "[www.example.com]、第一章" or "、第一章"
 const CJK_WATERMARK_HEADING = new RegExp(
-  `^.{0,48}、第\\s*${NUMBER}\\s*[${PRIMARY_UNIT}](?:[\\s　:：，,][^\\n]{0,30})?$`,
+  `^(?:.{0,48}[\\[\\]【】()（）.．·★◇~][^\\n]{0,16})?、第\\s*${NUMBER}\\s*[${PRIMARY_UNIT}](?:[\\s　:：，,][^\\n]{0,30})?$`,
 );
 // "第一篇……第一章标题" and "正文卷 第1章 标题": the volume label sits in front of the chapter.
 const VOLUME_PREFIX = new RegExp(
@@ -71,7 +74,7 @@ const QUOTE_WRAPPED = /^\p{Ps}.*\p{Pe}$/u;
 const TITLE_ENDING_CHAR = /(?:\p{L}|\p{Nd}|[】\]）)#])$/u;
 const PROSE_ENDING_PUNCT = /[，。！？；：,.!?;:、“”"’'…—\-]$/;
 const ARABIC_LEAD = /^([0-9]+)(.*)$/;
-const CJK_NUM_HEADING = /^[〇零一二两兩三四五六七八九十百千万]{1,5}(?:[、.．:：\s　]|$)/;
+const CJK_NUM_HEADING = /^[〇零一二两兩三四五六七八九十百千万萬]{1,5}(?:[、.．:：\s　]|$)/;
 const CJK_SPECIAL_OPENING = /^(?:[【（(\[]|#+\s*)?(?:序章|楔子|前言|引子|序)(?:$|[\s　:：·・—─\-、.．\]】）)])/;
 const ARABIC_HEADING_SEP = /^[、.．:：·・—─\-\s　【（(\[《「『]/;
 const PAIR_SEPARATOR = /^[、.．\s　]+/;
@@ -119,7 +122,7 @@ export function splitChapters(text, fallbackTitle, mode = "auto") {
     bodyStart = match.index + match[0].length;
   }
   if (chapter == null) {
-    if (mode === "ellipsis") return [{ title: fallbackTitle || "正文", body: normalized.trim(), hasHeading: false }];
+    if (mode === "ellipsis") return [{ title: fallbackTitle || "正文", body: normalized.trim(), hasHeading: false, depth: 0 }];
     return splitHeadings(normalized, fallbackTitle);
   }
   if (mode === "heading") return splitHeadings(normalized, fallbackTitle);
@@ -176,7 +179,8 @@ function isCjkHeading(line) {
   const core = line.replace(TRAILING_BRACKET_COMMENT, "").trim();
   if (!core) return false;
   if (/[。；;]/.test(core)) return false;
-  if (CJK_EXPLICIT_SEP_HEADING.test(core)) return true;
+  const explicitSep = CJK_EXPLICIT_SEP_HEADING.exec(core);
+  if (explicitSep && (!CJK_SECONDARY_COMMA.test(core) || !/[！？?!]$/.test(explicitSep[1].trim()))) return true;
   if (CJK_WATERMARK_HEADING.test(core)) return true;
   if (CJK_PROSE_PUNCT.test(core)) return false;
   if (CJK_SPECIAL_HEADING.test(line)) return true;
@@ -209,11 +213,16 @@ export function isHeading(line) {
   return isCjkHeading(line) || isLatinHeading(line);
 }
 
-function hasTextBeforeNextHeading(lines, index) {
+function hasTextBeforeNextHeading(lines, index, allowVolumeIntoChapter = false) {
   for (let i = index + 1; i < lines.length; i++) {
     const trimmed = lines[i].trim();
     if (!trimmed) continue;
-    return !isHeading(trimmed);
+    if (!isHeading(trimmed)) return true;
+    // A volume heading directly followed by a real non-volume chapter is valid structure, not a TOC list.
+    if (allowVolumeIntoChapter && !VOLUME_HEADING.test(trimmed)) {
+      return hasTextBeforeNextHeading(lines, i, false);
+    }
+    return false;
   }
   return false;
 }
@@ -234,7 +243,7 @@ function scanPrimaryHeadings(lines, offsets, isCjk) {
     const raw = lines[i];
     const trimmed = raw.trim();
     if (!trimmed || !isHeading(trimmed)) continue;
-    if (!hasTextBeforeNextHeading(lines, i)) continue;
+    if (!hasTextBeforeNextHeading(lines, i, VOLUME_HEADING.test(trimmed))) continue;
     hits.push({
       lineIndex: i,
       title: trimmed.replace(/^、(?=第)/, ""),
@@ -448,7 +457,13 @@ function scanBlankLineTitles(lines, offsets, cap, blankLineParagraphs) {
       const doubleBlankBefore = i >= 2 && lines[i - 2].trim() === "";
       if (!doubleBlankBefore && !(indented && validEnd)) continue;
     }
-    const recentDup = hits.slice(-5).some((h) => h.title === trimmed);
+    let recentDup = false;
+    for (let k = Math.max(0, hits.length - 5); k < hits.length; k++) {
+      if (hits[k].title === trimmed) {
+        recentDup = true;
+        break;
+      }
+    }
     if (recentDup) continue;
     pushWithGap(hits, { lineIndex: i, title: trimmed, pos: offsets[i] }, 100);
   }
@@ -489,23 +504,13 @@ function filterStrayLineShapeHits(hits) {
   return hits.filter((h, idx) => idx < 2 || h.title.includes("第") || h.title.includes("番外"));
 }
 
-function scanLineShapes(lines, offsets, text) {
+function scanLineShapes(lines, offsets, text, primaryCount = 0) {
   const cap = text.slice(0, 4000).includes("###") ? 40 : 80;
-  let nonEmpty = 0;
-  let precededByBlank = 0;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim() !== "") {
-      nonEmpty++;
-      if (i > 0 && lines[i - 1].trim() === "") precededByBlank++;
-    }
-  }
-  const blankLineParagraphs = nonEmpty > 10 && precededByBlank / nonEmpty > 0.5;
+  const skipLoose = primaryCount >= 4;
 
   const arabic = scanArabicNumbers(lines, offsets, cap);
   const cjkNum = scanCjkNumerals(lines, offsets, cap);
   const hash = scanHashWrapped(lines, offsets, cap);
-  const blankLine = scanBlankLineTitles(lines, offsets, cap, blankLineParagraphs);
-  const closingChar = blankLine.length >= 10 ? [] : scanClosingCharTitles(lines, offsets, cap);
 
   let winner = arabic.length >= cjkNum.length
     ? { type: "arabic", hits: arabic }
@@ -519,6 +524,25 @@ function scanLineShapes(lines, offsets, text) {
     }
     return { type: winner.type, hits: filterStrayLineShapeHits(winner.hits) };
   }
+
+  if (skipLoose) {
+    if (hash.length > 20 && hash.length > winner.hits.length) {
+      return { type: "hash", hits: filterStrayLineShapeHits(hash) };
+    }
+    return { type: "none", hits: [] };
+  }
+
+  let nonEmpty = 0;
+  let precededByBlank = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim() !== "") {
+      nonEmpty++;
+      if (i > 0 && lines[i - 1].trim() === "") precededByBlank++;
+    }
+  }
+  const blankLineParagraphs = nonEmpty > 10 && precededByBlank / nonEmpty > 0.5;
+  const blankLine = scanBlankLineTitles(lines, offsets, cap, blankLineParagraphs);
+  const closingChar = blankLine.length >= 10 ? [] : scanClosingCharTitles(lines, offsets, cap);
 
   if (blankLine.length >= 4 && (winner.hits.length < 4 || blankLine.length > winner.hits.length * 2)) {
     winner = { type: "blank_line", hits: blankLine };
@@ -540,7 +564,7 @@ function scanLineShapes(lines, offsets, text) {
 
 function buildChaptersFromHits(lines, hits, fallbackTitle) {
   if (!hits.length) {
-    return [{ title: fallbackTitle || "正文", body: lines.join("\n").trim(), hasHeading: false }];
+    return [{ title: fallbackTitle || "正文", body: lines.join("\n").trim(), hasHeading: false, depth: 0 }];
   }
   const chapters = [];
   const firstEnd = hits[0].skipBeforeIndex ?? hits[0].lineIndex;
@@ -566,11 +590,13 @@ function splitHeadings(text, fallbackTitle) {
   const primary = scanPrimaryHeadings(lines, offsets, isCjk);
 
   let chosen = primary;
-  if (isCjk) {
-    const shapes = scanLineShapes(lines, offsets, text);
+  // Skip fallback line-shape scans when primary headings already cover the text densely.
+  const densePrimary = primary.length >= 10 && text.length / primary.length < 20000;
+  if (isCjk && !densePrimary) {
+    const shapes = scanLineShapes(lines, offsets, text, primary.length);
     if (shapes.hits.length >= 4) {
       const suspicious = shapes.type === "blank_line" || shapes.type === "closing_char";
-      // Once real 第 headings exist, loose short-line matches must not be inserted between them.
+      // Once real headings exist, loose short-line matches must not be inserted between them.
       const beatsPrimary = suspicious
         ? primary.length < 4 &&
           (primary.length < 10 ? shapes.hits.length > primary.length * 2 : shapes.hits.length > primary.length * 4)
