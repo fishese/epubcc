@@ -27,7 +27,7 @@ The browser, Windows app and CLI keep the original filename by default, with an 
 
 ## Windows desktop (Windows 10 and 11, x64)
 
-[Windows download and instructions](https://fishese.github.io/epubcc/windows/) · [Download portable ZIP](https://github.com/fishese/epubcc/releases/download/v1.2.1/epubcc-win-x64.zip)
+[Windows download and instructions](https://epubcc.fishese.cc/windows/) · [Download portable ZIP](https://github.com/fishese/epubcc/releases/download/v1.2.1/epubcc-win-x64.zip)
 
 Extract **epubcc-win-x64.zip** to a folder and double-click **epubcc.exe**. Keep `epubcc.exe.config` and the `runtime` folder next to the executable. The app includes Node.js 24 with ICU and checks a Chinese phrase before each batch when segmentation is on. No browser, Node installation or network connection is needed to convert books.
 
@@ -57,7 +57,7 @@ UTF-8, UTF-16 (LE/BE), and UTF-32 (LE/BE), with or without a byte-order mark. GB
 
 ## Local CLI (recursive folder conversion)
 
-[Download Windows CLI (x64)](https://github.com/fishese/epubcc/releases/download/v1.2.1/epubcc-cli-win-x64.zip) · [PowerShell and CMD examples](https://fishese.github.io/epubcc/windows/#cli)
+[Download Windows CLI (x64)](https://github.com/fishese/epubcc/releases/download/v1.2.1/epubcc-cli-win-x64.zip) · [PowerShell and CMD examples](https://epubcc.fishese.cc/windows/#cli)
 
 Extract the entire ZIP and open a terminal beside `epubcc.cmd`. The portable CLI includes its own runtime. Use `.\epubcc.cmd --help` to see the options. Build it from source with `npm run build:windows -- --cli`.
 
@@ -99,4 +99,4 @@ npm run build
 
 ## Site
 
-Published with GitHub Pages from the `main` branch build.
+The [web converter](https://epubcc.fishese.cc/) is published from `main` through GitHub Pages. The [original project URL](https://fishese.github.io/epubcc/) redirects to the custom domain. Keep build assets, manifest paths and service worker registration relative so the same build can run at either location.

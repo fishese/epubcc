@@ -1,10 +1,9 @@
 {
-  "id": "/epubcc/",
   "name": "繁字批量",
   "short_name": "繁字",
   "description": "把 TXT、EPUB 轉成繁體 EPUB。檔案只在這台裝置上處理。",
-  "start_url": "/epubcc/",
-  "scope": "/epubcc/",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#f6f1e7",
   "theme_color": "#1c1915",
@@ -14,7 +13,7 @@
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "share_target": {
-    "action": "/epubcc/share",
+    "action": "./share",
     "method": "POST",
     "enctype": "multipart/form-data",
     "params": {
