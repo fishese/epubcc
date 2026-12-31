@@ -1,7 +1,7 @@
 {
   "name": "epubcc",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "bin": {
     "epubcc": "./bin/epubcc.js"
@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:windows": "node scripts/build-windows.mjs",
     "preview": "vite preview",
     "cli": "node bin/epubcc.js",
     "test": "node --test src/convert.test.mjs"
@@ -19,6 +20,7 @@
     "opencc-js": "^1.0.5"
   },
   "devDependencies": {
+    "esbuild": "^0.25.12",
     "vite": "^6.4.1"
   }
 }

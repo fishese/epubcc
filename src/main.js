@@ -10,6 +10,7 @@ const SUPPORTED_RE = /\.(txt|epub)$/i;
 
 const fileInput = document.querySelector("#files");
 const modeSelect = document.querySelector("#mode");
+const contextualCheckbox = document.querySelector("#contextual-conversion");
 const chaptersSelect = document.querySelector("#chapters");
 const punctSelect = document.querySelector("#punct");
 const drop = document.querySelector("#drop");
@@ -57,6 +58,7 @@ function loadPrefs() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return;
     const prefs = JSON.parse(raw);
+    contextualCheckbox.checked = prefs.contextualConversion !== false;
     if (prefs.mode && modeSelect.querySelector(`option[value="${prefs.mode}"]`)) modeSelect.value = prefs.mode;
     if (prefs.chapters && chaptersSelect.querySelector(`option[value="${prefs.chapters}"]`)) {
       chaptersSelect.value = prefs.chapters;
@@ -73,6 +75,7 @@ function savePrefs() {
       STORAGE_KEY,
       JSON.stringify({
         mode: modeSelect.value,
+        contextualConversion: contextualCheckbox.checked,
         chapters: chaptersSelect.value,
         punct: punctSelect.value,
       }),
@@ -82,6 +85,7 @@ function savePrefs() {
   }
 }
 
+contextualCheckbox.addEventListener("change", savePrefs);
 modeSelect.addEventListener("change", savePrefs);
 chaptersSelect.addEventListener("change", savePrefs);
 punctSelect.addEventListener("change", savePrefs);
@@ -575,6 +579,7 @@ goBtn.addEventListener("click", async () => {
   const libraryPhrases = useLibraryCheckbox.checked ? parseLibraryLines(adsLibraryInput.value) : [];
   const options = {
     mode: modeSelect.value,
+    contextualConversion: contextualCheckbox.checked,
     punct: punctSelect.value,
     chapters: chaptersSelect.value,
     removeAds: [...new Set([...libraryPhrases, ...selectedAds])],
@@ -602,7 +607,7 @@ goBtn.addEventListener("click", async () => {
           ? await txtToEpubWithInfo(file.name, bytes, options)
           : await epubToEpubWithInfo(bytes, options);
         converted = {
-          name: downloadName(file.name, options.mode),
+          name: downloadName(file.name, options.mode, options.contextualConversion),
           bytes: res.bytes,
           info: {
             encoding: res.encoding || "EPUB",

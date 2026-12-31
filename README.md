@@ -1,6 +1,6 @@
 # epubcc
 
-Browser and local CLI tool that converts TXT and EPUB files to Traditional Chinese EPUBs. Everything runs locally — files are never uploaded.
+Browser, Windows desktop and local CLI tool that converts TXT and EPUB files to Traditional Chinese EPUBs. Everything runs locally — files are never uploaded.
 
 Phrase conversion uses [OpenCC](https://github.com/BYVoid/OpenCC), so 后来 becomes 後來 and 王后 stays 王后.
 
@@ -9,7 +9,31 @@ Phrase conversion uses [OpenCC](https://github.com/BYVoid/OpenCC), so 后来 bec
 - **`hk` (default):** 香港繁體（保留用詞） — keeps `吃`, preserves Mainland vocabulary, HK glyph standard.
 - **`tw`:** 台灣正體（保留用詞） — keeps `吃`, preserves Mainland vocabulary, Taiwan glyph standard.
 - **`twp`:** 台灣繁體（轉換用詞） — Taiwan glyph standard plus Taiwan vocabulary/idioms.
-- **`t`:** 繁體（保留用詞，傳統字形如喫） — OpenCC orthodox Traditional forms.
+- **`t`:** 通用繁體（保留用詞，採用常見字形） — generic Traditional with the original vocabulary.
+
+Generic mode prefers 吃、為、眾、偽、才、唇、秘、核、皂 in OpenCC character and phrase entries. This preserves historical characters already present in the source. For example, 我吃饭去喫茶店 becomes 我吃飯去喫茶店. The names 吃茶小舖 and 纯吃茶 still use 喫茶. Other generic conventions such as 麪條 remain in place.
+
+All four modes protect 是不是只有 and 不是只有 by default. A classifier still works in 那是只猫 → 那是隻貓.
+
+## Experimental word boundaries
+
+Word boundaries are **on by default** in all four modes. Uncheck **使用中文分詞改善繁簡轉換（實驗性）** in the browser or Windows app, or pass `--no-contextual-conversion` on the CLI to opt out. The positive `--contextual-conversion` flag still works. The browser remembers your choice locally, including a previously saved opt-out. It applies to book text, titles, author metadata, navigation, filenames and converted directory names.
+
+When OpenCC phrases overlap, local Chinese word segmentation can help choose a reading, for example 叛亂發生 instead of 叛亂髮生. It can still misread ambiguous prose and adds processing time. Results depend on the runtime’s `Intl.Segmenter`. If it cannot segment 中国 as a word, overlap correction is skipped. Corrections require matching input and output lengths. In `twp`, a length-changing term such as 互联网 → 網際網路 only disqualifies its own line. Segmentation cannot see across separate XHTML text nodes. The separate 家什么 → 家什麼 rule works without segmentation and keeps genuine 家什 → 傢什.
+
+## Windows desktop (Windows 10 and 11, x64)
+
+[Windows download and instructions](https://fishese.github.io/epubcc/windows/) · [Download portable ZIP](https://github.com/fishese/epubcc/releases/download/v1.1.0/epubcc-win-x64.zip)
+
+Extract **epubcc-win-x64.zip** to a folder and double-click **epubcc.exe**. Keep the `runtime` folder next to the executable. The app includes Node.js 24 with ICU and checks a Chinese phrase before each batch when segmentation is on. No browser, Node installation or network connection is needed to convert books.
+
+1. Drag in TXT files, EPUB files or folders. Folders include all subfolders.
+2. Choose the conversion mode, punctuation, chapter detection and output location.
+3. Click **開始轉換**, then **開啟輸出資料夾**. Each batch gets its own folder. Duplicate output names receive a number.
+
+The desktop app leaves originals alone, processes unmarked EPUBs without a separate prompt and skips marked EPUBs. It does not use a personal ad library. Use the CLI for ad scanning or forced reconversion.
+
+To build the portable ZIP on Windows, install official x64 Node.js 24, run `npm ci`, then `npm run build:windows`. The build uses the Windows .NET Framework compiler and fetches the matching Node license once if it is missing. The ZIP is written to `release/epubcc-win-x64.zip`.
 
 ## Supported TXT encodings
 
@@ -38,8 +62,18 @@ node bin/epubcc.js "D:\Novels" --mode hk --punct horizontal --delete-source
 .\epubcc.cmd "D:\Novels" --mode tw --punct vertical --delete-source
 ```
 
-- Already-converted EPUBs are stamped with internal OPF metadata (`epubcc:version`) and automatically skipped on future runs without modifying filenames.
+- The CLI stamps converted EPUBs with internal OPF metadata (`epubcc:version`). Marked books are automatically skipped on future runs without modifying filenames.
 - Existing unmarked `.epub` files trigger a warning prompt (`convert` / `skip` / `abort`) unless `--yes` or `--skip-epub` is passed.
+
+## Reconvert older books
+
+For best results, open the original Simplified TXT or EPUB again in the browser, or write a fresh copy to a separate directory with the CLI.
+
+```sh
+node bin/epubcc.js "original.txt" --mode t --contextual-conversion --out-dir "updated"
+```
+
+If only a marked EPUB remains, use `--force` with a separate output directory. The normal EPUB confirmation still applies. Changing the version or enabling the experiment alone does not bypass the CLI safeguard. Historical forms and incorrect readings already written by an earlier conversion may remain because the original Simplified characters are no longer available.
 
 ## Run locally
 

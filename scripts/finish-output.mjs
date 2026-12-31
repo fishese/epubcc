@@ -19,6 +19,7 @@ const PDF = PATHS.pdf ? path.resolve(ROOT, PATHS.pdf) : "";
 const PDF_PASSWORD = PATHS.pdfPassword || "";
 const CACHE = path.join(ROOT, "cover_cache.json");
 const MODE = "hk";
+const contextualConversion = !process.argv.includes("--no-contextual-conversion");
 
 function toLong(p) {
   const abs = path.resolve(p);
@@ -67,7 +68,7 @@ async function convertEncryptedPdf(phrases) {
   const text = stdout.toString("utf8");
   const han = (text.match(/\p{Script=Han}/gu) || []).length;
   if (han < 200) throw new Error(`PDF text unusable (${han} han)`);
-  const prepared = await prepareText(text, path.basename(PDF), phrases);
+  const prepared = await prepareText(text, path.basename(PDF), phrases, contextualConversion);
   const bytes = await buildEpub({ ...prepared, cover: null, idText: path.relative(ROOT, PDF) });
   await fsp.mkdir(destDir, { recursive: true });
   await fsp.writeFile(toLong(dest), bytes);
@@ -227,7 +228,7 @@ function convertFileName(name) {
   const ext = path.extname(name);
   if (ext === ".log" || ext === ".json") return name;
   const stem = path.basename(name, ext);
-  const converted = convertPathSegment(stem, MODE);
+  const converted = convertPathSegment(stem, MODE, contextualConversion);
   return `${converted || stem}${ext}`;
 }
 
@@ -249,7 +250,7 @@ async function mergeDirs(src, dest) {
 async function renameEntry(full, isFile) {
   const dir = path.dirname(full);
   const base = path.basename(full);
-  const next = isFile ? convertFileName(base) : convertPathSegment(base, MODE);
+  const next = isFile ? convertFileName(base) : convertPathSegment(base, MODE, contextualConversion);
   if (!next || next === base) return;
   let dest = path.join(dir, next);
   if (path.resolve(dest).toLowerCase() === path.resolve(full).toLowerCase()) return;

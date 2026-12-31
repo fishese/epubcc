@@ -1,0 +1,28 @@
+import { mkdtemp } from "node:fs/promises";
+import path from "node:path";
+import { runCli } from "../src/cli.js";
+import { convertText, MODES } from "../src/convert.js";
+
+// One UTF-8 line per field. Windows paths cannot contain line breaks.
+// Never parse arbitrary GUI text as command-line switches.
+export async function convertBatch(request, log = console.log) {
+  const [mode, punct, chapters, context, parent, ...inputs] = request.split(/\r?\n/);
+  const files = inputs.filter(Boolean);
+  if (!MODES.some(m => m.value === mode) || !["horizontal", "vertical", "none"].includes(punct)
+    || !["auto", "heading", "ellipsis"].includes(chapters) || !["on", "off"].includes(context)
+    || !parent || !path.isAbsolute(parent) || !files.length || !files.every(f => path.isAbsolute(f))) {
+    throw new Error("請選擇來源檔案和輸出位置。");
+  }
+  if (context === "on") {
+    const ok = convertText("叛乱发生，那只能是这样了。", mode) === "叛亂發生，那只能是這樣了。";
+    log(ok ? "中文分詞測試通過" : "注意：中文分詞測試未通過，部分多義字可能轉換錯誤。");
+  }
+  const output = await mkdtemp(path.join(parent, "epubcc-"));
+  log("輸出：" + output);
+  const result = await runCli([
+    "--mode", mode, "--punct", punct, "--chapters", chapters,
+    context === "on" ? "--contextual-conversion" : "--no-contextual-conversion",
+    "--no-ads-library", "--yes", "--out-dir", output, ...files,
+  ], { uniqueNames: true, log, warn: log });
+  return { ...result, output };
+}

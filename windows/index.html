@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>下載 Windows 版｜繁字批量 epubcc</title>
+    <link rel="icon" href="/icon-192.png" />
+    <link rel="stylesheet" href="../src/style.css" />
+  </head>
+  <body>
+    <main class="desktop">
+      <a href="../">← 回到網頁版</a>
+      <h1>繁字批量 Windows 版</h1>
+      <p>拖入 TXT、EPUB 或整個資料夾，批量轉成繁體 EPUB。內建中文分詞，解壓縮後即可離線使用。書籍只在電腦上處理。</p>
+      <a class="download" href="https://github.com/fishese/epubcc/releases/download/v1.1.0/epubcc-win-x64.zip">下載 Windows 版 ↓</a>
+      <p class="note small">Windows 10 / 11（x64） · v1.1.0 · ZIP 約 34 MB</p>
+      <h2>使用方式</h2>
+      <ol>
+        <li>在 ZIP 上按右鍵，選「解壓縮全部」。保留 <code>runtime</code> 資料夾，開啟同一層的 <code>epubcc.exe</code>。</li>
+        <li>加入檔案或資料夾，選擇繁體模式、排版與輸出位置。資料夾會包含所有子資料夾。</li>
+        <li>按「開始轉換」，完成後按「開啟輸出資料夾」。每批會建立新資料夾，原檔會保留。</li>
+      </ol>
+      <img src="/windows-preview.png" width="714" height="624" alt="繁字批量的 Windows 介面，可選擇繁體模式、標點、章節與中文分詞。" />
+      <p>中文分詞預設開啟，能改善部分多義字的轉換，但仍可能誤判。程式會略過已由 epubcc 轉換的 EPUB。要重新轉換，建議使用原始簡體檔案。</p>
+      <p class="note">程式尚未數位簽署，Windows 可能會顯示警告。可在 <a href="https://github.com/fishese/epubcc/releases/tag/v1.1.0">GitHub 發行頁面</a>確認下載來源。</p>
+      <details>
+        <summary>ZIP 檔案的 SHA-256 校驗碼</summary>
+        <code>44e971f5fe5433a7d8e1ccfd3896ee64324549a6a71adfba6f9b1d50e20acd0b</code>
+      </details>
+    </main>
+  </body>
+</html>

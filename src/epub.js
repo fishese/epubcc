@@ -7,7 +7,7 @@ import { decodeTextWithInfo } from "./text-decode.js";
 
 const SKIP = new Set(["script", "style", "code", "pre", "rt", "rp"]);
 const EPUBCC_PREFIX = "epubcc: https://github.com/epubcc#";
-const EPUBCC_VERSION = "1.0";
+export const EPUBCC_VERSION = "1.1";
 const ALREADY_COMPRESSED = /\.(?:jpe?g|png|gif|webp|avif|woff2?|mp3|mp4|m4a|ogg|zip)$/i;
 const INVALID_XML_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
 
@@ -50,8 +50,8 @@ function applyPunct(text, punct) {
   return text;
 }
 
-function transform(text, mode, punct) {
-  return applyPunct(convertText(text, mode || DEFAULT_MODE), punct);
+function transform(text, options, punct) {
+  return applyPunct(convertText(text, options.mode, options.contextualConversion), punct);
 }
 
 function inlineHtml(text, punct) {
@@ -129,11 +129,11 @@ export async function txtToEpubWithInfo(filename, bytes, options = {}) {
   const cleaned = options.removeAds?.length ? stripAds(decoded, options.removeAds) : decoded;
   const { title: rawTitle, author: rawAuthor } = extractBookMeta(filename, cleaned);
   const chapters = splitChapters(cleaned, rawTitle, options.chapters || "auto").map((chapter) => ({
-    title: transform(chapter.title, mode, punct),
-    html: paragraphs(transform(chapter.body, mode, punct), punct),
+    title: transform(chapter.title, options, punct),
+    html: paragraphs(transform(chapter.body, options, punct), punct),
   }));
-  const title = transform(rawTitle, mode, punct);
-  const author = rawAuthor ? convertText(rawAuthor, mode) : "";
+  const title = transform(rawTitle, options, punct);
+  const author = rawAuthor ? convertText(rawAuthor, mode, options.contextualConversion) : "";
   const epubBytes = await packEpub(title, author, chapters, punct, mode);
   return {
     bytes: epubBytes,
@@ -355,7 +355,7 @@ export async function epubToEpubWithInfo(bytes, options = {}) {
   let title = "";
   for (const tag of ["title", "creator", "description"]) {
     for (const el of elementsByLocalName(doc, tag)) {
-      el.textContent = transform(el.textContent || "", mode, punct === "vertical" ? "none" : punct);
+      el.textContent = transform(el.textContent || "", options, punct === "vertical" ? "none" : punct);
       if (tag === "title" && !title) title = el.textContent;
     }
   }
@@ -400,7 +400,7 @@ function convertNcx(ncx, options, dom) {
   const doc = dom.parseXml(ncx, "application/xml");
   const labelPunct = options.punct === "vertical" ? "none" : options.punct;
   for (const textEl of elementsByLocalName(doc, "text")) {
-    textEl.textContent = transform(textEl.textContent || "", options.mode, labelPunct);
+    textEl.textContent = transform(textEl.textContent || "", options, labelPunct);
   }
   return dom.serializeXml(doc);
 }
@@ -416,7 +416,7 @@ function convertHtml(html, options, dom) {
   // Also convert <title> inside <head>
   const labelPunct = options.punct === "vertical" ? "none" : options.punct;
   for (const titleEl of elementsByLocalName(root, "title")) {
-    titleEl.textContent = transform(titleEl.textContent || "", options.mode, labelPunct);
+    titleEl.textContent = transform(titleEl.textContent || "", options, labelPunct);
   }
 
   if (options.punct === "vertical") {
@@ -450,7 +450,7 @@ function walk(node, options) {
   if (node.nodeType === 3) {
     const isPlain = plainLabel(node);
     const punct = isPlain && options.punct === "vertical" ? "none" : options.punct;
-    const value = transform(node.nodeValue || "", options.mode, punct);
+    const value = transform(node.nodeValue || "", options, punct);
     if (options.punct !== "vertical" || isPlain) {
       node.nodeValue = value;
       return;

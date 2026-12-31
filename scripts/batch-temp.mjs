@@ -11,7 +11,7 @@ import JSZip from "jszip";
 import { stripKnownAds } from "../src/ads.js";
 import { splitChapters } from "../src/chapters.js";
 import { convertPathSegment, convertText } from "../src/convert.js";
-import { epubToEpubWithInfo } from "../src/epub.js";
+import { EPUBCC_VERSION, epubToEpubWithInfo } from "../src/epub.js";
 import { decodeTextWithInfo } from "../src/text-decode.js";
 import { localPaths } from "./local-paths.mjs";
 
@@ -232,7 +232,7 @@ export function buildEpub({ title, author, intro, chapters, cover, idText }) {
 <dc:identifier id="bookid">urn:uuid:${uid}</dc:identifier>
 <dc:title>${escapeXml(title)}</dc:title>${creator}
 <dc:language>zh-Hant</dc:language>
-<meta property="epubcc:version">1.0</meta>
+<meta property="epubcc:version">${EPUBCC_VERSION}</meta>
 <meta property="epubcc:mode">${MODE}</meta>${coverMeta}
 </metadata>
 <manifest>${manifest.join("")}</manifest>
@@ -243,12 +243,12 @@ export function buildEpub({ title, author, intro, chapters, cover, idText }) {
   return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 6 } });
 }
 
-export async function prepareText(rawText, filename, phrases) {
+export async function prepareText(rawText, filename, phrases, contextualConversion = true) {
   const { text: cleaned, matches } = stripKnownAds(rawText, phrases);
   const meta = parseMeta(filename, cleaned);
-  const title = convertText(meta.title, MODE) || "未命名";
-  const author = meta.author ? convertText(meta.author, MODE) : "";
-  const converted = convertText(cleaned, MODE);
+  const title = convertText(meta.title, MODE, contextualConversion) || "未命名";
+  const author = meta.author ? convertText(meta.author, MODE, contextualConversion) : "";
+  const converted = convertText(cleaned, MODE, contextualConversion);
   const split = splitChapters(converted, title, "auto");
   const { intro, chapters } = partitionChapters(split, title);
   const bodyChapters = chapters.length ? chapters : [{ title: "正文", body: converted }];
@@ -274,7 +274,7 @@ async function convertOne(job, phrases, partLog) {
   const ext = path.extname(name).toLowerCase();
   if (ext === ".epub") {
     const bytes = await fsp.readFile(toLong(job.src));
-    const result = await epubToEpubWithInfo(bytes, { mode: MODE, punct: "none" });
+    const result = await epubToEpubWithInfo(bytes, { mode: MODE, punct: "none", contextualConversion: job.contextualConversion });
     await fsp.mkdir(path.dirname(toLong(job.dest)), { recursive: true });
     const tmp = `${job.dest}.${process.pid}.tmp`;
     await fsp.writeFile(toLong(tmp), result.bytes);
@@ -283,7 +283,7 @@ async function convertOne(job, phrases, partLog) {
     return { ok: true, rel: job.rel, chapters: result.chapters, encoding: "epub", ads: 0, cover: false, title: result.title || name };
   }
   const decoded = await readTextSource(job.textPath || job.src, name);
-  const prepared = await prepareText(decoded.text, name, phrases);
+  const prepared = await prepareText(decoded.text, name, phrases, job.contextualConversion);
   let cover = null;
   const coverPath = job.coverFrom ? findLocalCover(job.coverFrom) : null;
   if (coverPath) {
@@ -354,10 +354,12 @@ async function selfTest(phrases) {
 }
 
 function parseArgs(argv) {
-  const opts = { root: localPaths().root, limit: 0, workers: Math.min(4, Math.max(1, os.cpus().length - 2)) };
+  const opts = { root: localPaths().root, contextualConversion: true, limit: 0, workers: Math.min(4, Math.max(1, os.cpus().length - 2)) };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--root" && argv[i + 1]) opts.root = argv[++i];
+    else if (arg === "--contextual-conversion") opts.contextualConversion = true;
+    else if (arg === "--no-contextual-conversion") opts.contextualConversion = false;
     else if (arg === "--limit" && argv[i + 1]) opts.limit = Number(argv[++i]) || 0;
     else if (arg === "--workers" && argv[i + 1]) opts.workers = Math.max(1, Number(argv[++i]) || 1);
   }
@@ -389,12 +391,12 @@ async function walkSources(root, outRoot) {
   return { files, iso };
 }
 
-function destFor(src, root, outRoot, txtStems) {
+function destFor(src, root, outRoot, txtStems, contextualConversion) {
   const ext = path.extname(src).toLowerCase();
   const stem = path.basename(src, ext);
   const relDir = path.dirname(path.relative(root, src));
   const siblingKey = path.join(path.dirname(src), stem).toLowerCase();
-  const convertedStem = convertPathSegment(stem, "hk");
+  const convertedStem = convertPathSegment(stem, MODE, contextualConversion);
   let name = `${convertedStem}.epub`;
   if (ext !== ".txt" && txtStems.has(siblingKey)) name = `${convertedStem}${ext}.epub`;
   const outDir =
@@ -402,7 +404,7 @@ function destFor(src, root, outRoot, txtStems) {
       ? ""
       : relDir
           .split(path.sep)
-          .map((seg) => convertPathSegment(seg, "hk"))
+          .map((seg) => convertPathSegment(seg, MODE, contextualConversion))
           .join(path.sep);
   return path.join(outRoot, outDir, name);
 }
@@ -480,13 +482,13 @@ async function main() {
   const jobs = [];
   let skipped = 0;
   for (const src of sources) {
-    const dest = destFor(src, opts.root, opts.out, txtStems);
+    const dest = destFor(src, opts.root, opts.out, txtStems, opts.contextualConversion);
     const rel = path.relative(opts.root, src);
     if (await existingEpub(dest)) {
       skipped += 1;
       continue;
     }
-    const job = { src, dest, rel, name: path.basename(src), coverFrom: src };
+    const job = { src, dest, rel, name: path.basename(src), coverFrom: src, contextualConversion: opts.contextualConversion };
     if (path.extname(src).toLowerCase() === ".doc") {
       try {
         job.textPath = await extractDoc(src, workRoot);

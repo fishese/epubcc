@@ -1,5 +1,5 @@
 const SHARE_CACHE = "epubcc-share";
-const APP_CACHE = "epubcc-app-v2";
+const APP_CACHE = "epubcc-app-v4";
 
 function scopePath() {
   return new URL(self.registration.scope).pathname;
@@ -14,7 +14,7 @@ self.addEventListener("activate", (event) => {
     (async () => {
       const keys = await caches.keys();
       for (const key of keys) {
-        if (key !== SHARE_CACHE && key !== APP_CACHE) await caches.delete(key);
+        if (key.startsWith("epubcc-app-") && key !== APP_CACHE) await caches.delete(key);
       }
       await self.clients.claim();
     })(),

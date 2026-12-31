@@ -18,6 +18,7 @@ export function parseArgs(argv) {
   const opts = {
     inputs: [],
     mode: DEFAULT_MODE,
+    contextualConversion: true,
     punct: "horizontal",
     chapters: "auto",
     recursive: true,
@@ -42,6 +43,8 @@ export function parseArgs(argv) {
     else if (arg === "--no-recursive") opts.recursive = false;
     else if (arg === "--delete-source" || arg === "--remove-source") opts.deleteSource = true;
     else if (arg === "--no-convert-dirs") opts.convertDirs = false;
+    else if (arg === "--contextual-conversion") opts.contextualConversion = true;
+    else if (arg === "--no-contextual-conversion") opts.contextualConversion = false;
     else if (arg === "--scan-ads") opts.scanAds = true;
     else if (arg === "--no-ads-library") opts.useAdsLibrary = false;
     else if (arg === "--ads-library" && argv[i + 1]) opts.adsLibraryPath = path.resolve(argv[++i]);
@@ -70,6 +73,9 @@ export const HELP_TEXT = `用法：epubcc [選項] <檔案或資料夾...>
 
 選項：
   --mode <hk|tw|twp|t>          轉換模式（預設：hk 香港繁體保留用詞）
+                                tw 台灣正體保留用詞，twp 台灣繁體轉換用詞，t 通用繁體保留用詞、採用常見字形
+  --contextual-conversion       使用中文分詞改善繁簡轉換（實驗性，預設開啟，仍可能誤判）
+  --no-contextual-conversion    關閉中文分詞，保留基本詞組轉換
   --punct <none|horizontal|vertical>  標點與排版（預設：horizontal）
   --chapters <auto|ellipsis|heading>  TXT 章節偵測（預設：auto）
   -r, --recursive               遞迴處理子資料夾（預設開啟）
@@ -236,12 +242,12 @@ async function mergeAndRemoveDir(srcDir, dstDir) {
   }
 }
 
-async function renameSubdirsBottomUp(rootDirs, mode, dryRun, log, warn) {
+async function renameSubdirsBottomUp(rootDirs, { mode, contextualConversion, dryRun }, log, warn) {
   const subdirs = await collectSubdirsBottomUp(rootDirs, true);
   let renamed = 0;
   for (const dirPath of subdirs) {
     const base = path.basename(dirPath);
-    const converted = convertPathSegment(base, mode);
+    const converted = convertPathSegment(base, mode, contextualConversion);
     if (!converted || converted === base) continue;
     const targetPath = path.join(path.dirname(dirPath), converted);
     if (canonicalPath(dirPath) === canonicalPath(targetPath)) continue;
@@ -271,7 +277,7 @@ async function renameSubdirsBottomUp(rootDirs, mode, dryRun, log, warn) {
 }
 
 function buildTargetPath(fileEntry, opts) {
-  const outName = downloadName(path.basename(fileEntry.filePath), opts.mode);
+  const outName = downloadName(path.basename(fileEntry.filePath), opts.mode, opts.contextualConversion);
   if (!opts.outDir) {
     return path.join(path.dirname(fileEntry.filePath), outName);
   }
@@ -280,7 +286,7 @@ function buildTargetPath(fileEntry, opts) {
     relDir && opts.convertDirs
       ? relDir
           .split(path.sep)
-          .map((seg) => convertPathSegment(seg, opts.mode) || seg)
+          .map((seg) => convertPathSegment(seg, opts.mode, opts.contextualConversion) || seg)
           .join(path.sep)
       : relDir;
   return path.join(path.resolve(opts.outDir), convertedRelDir, outName);
@@ -399,6 +405,18 @@ export async function runCli(argv, io = {}) {
   const warn = io.warn || ((msg) => console.warn(msg));
   const progress = createProgressWriter(io);
   const opts = parseArgs(argv);
+  // The desktop app writes into a fresh folder, where multiple inputs can
+  // still collapse to the same Traditional name (including TXT/EPUB pairs).
+  const reserved = new Set();
+  function outputPath(candidate) {
+    if (!io.uniqueNames) return candidate;
+    let target = candidate;
+    for (let i = 2; reserved.has(canonicalPath(target)); i++) {
+      target = candidate.slice(0, -5) + " (" + i + ").epub";
+    }
+    reserved.add(canonicalPath(target));
+    return target;
+  }
 
   if (opts.help || opts.inputs.length === 0) {
     log(HELP_TEXT);
@@ -457,10 +475,10 @@ export async function runCli(argv, io = {}) {
     } else if (opts.yes || opts.dryRun) {
       for (const { entry } of unmarkedEpubs) workList.push(entry);
     } else {
-      warn(`\n發現 ${unmarkedEpubs.length} 個未含 epubcc 標記的 EPUB 檔案：`);
+      warn(`\n發現 ${unmarkedEpubs.length} 個待確認的 EPUB 檔案：`);
       unmarkedEpubs.slice(0, 15).forEach(({ entry, meta }) => {
         const lang = meta.language ? ` [${meta.language}]` : "";
-        warn(`  - ${entry.filePath}${lang}`);
+        warn(`  - ${entry.filePath}${lang}${meta.markedByEpubcc ? " [已由 epubcc 轉換]" : ""}`);
       });
       if (unmarkedEpubs.length > 15) {
         warn(`  … 以及另外 ${unmarkedEpubs.length - 15} 個 EPUB`);
@@ -519,7 +537,7 @@ export async function runCli(argv, io = {}) {
     for (let i = 0; i < batch.length; i++) {
       globalIndex++;
       const entry = batch[i];
-      const targetPath = buildTargetPath(entry, opts);
+      const targetPath = outputPath(buildTargetPath(entry, opts));
       const samePath = canonicalPath(entry.filePath) === canonicalPath(targetPath);
 
       if (opts.dryRun) {
@@ -538,6 +556,7 @@ export async function runCli(argv, io = {}) {
         const isTxt = entry.filePath.toLowerCase().endsWith(".txt");
         const convOptions = {
           mode: opts.mode,
+          contextualConversion: opts.contextualConversion,
           punct: opts.punct,
           chapters: opts.chapters,
           removeAds,
@@ -552,7 +571,7 @@ export async function runCli(argv, io = {}) {
         } catch (writeErr) {
           // If converted filename fails OS path validation, fall back to original filename stem
           const fallbackName = `${path.basename(entry.filePath).replace(/\.(txt|epub)$/i, "")}.epub`;
-          const fallbackPath = path.join(path.dirname(targetPath), fallbackName);
+          const fallbackPath = outputPath(path.join(path.dirname(targetPath), fallbackName));
           if (canonicalPath(fallbackPath) !== canonicalPath(targetPath)) {
             await atomicWriteFile(fallbackPath, result.bytes);
             finalTargetPath = fallbackPath;
@@ -583,7 +602,7 @@ export async function runCli(argv, io = {}) {
   // Convert subfolder names bottom-up when converting in-place (not --out-dir)
   let renamedDirs = 0;
   if (opts.convertDirs && !opts.outDir && rootDirs.length > 0 && opts.recursive) {
-    renamedDirs = await renameSubdirsBottomUp(rootDirs, opts.mode, opts.dryRun, log, warn);
+    renamedDirs = await renameSubdirsBottomUp(rootDirs, opts, log, warn);
   }
 
   log(`\n統計：成功 ${converted}、略過 ${skipped}、失敗 ${errors}` + (renamedDirs ? `、重命名資料夾 ${renamedDirs}` : ""));

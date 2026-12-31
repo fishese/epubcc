@@ -16,6 +16,7 @@ const OUT = path.join(ROOT, "output");
 const COUNTS = path.join(OUT, "chapter_counts.tsv");
 const FLAGS = path.join(OUT, "chapter_flags.txt");
 const MODE = "hk";
+const contextualConversion = workerData?.contextualConversion ?? !process.argv.includes("--no-contextual-conversion");
 
 function toLong(p) {
   const abs = path.resolve(p);
@@ -38,8 +39,8 @@ function outputRel(src) {
   const parts = rel.split(path.sep);
   const file = parts.pop();
   const stem = file.replace(/\.txt$/i, "");
-  const converted = parts.map((segment) => convertPathSegment(segment, MODE));
-  converted.push(`${convertPathSegment(stem, MODE)}.epub`);
+  const converted = parts.map((segment) => convertPathSegment(segment, MODE, contextualConversion));
+  converted.push(`${convertPathSegment(stem, MODE, contextualConversion)}.epub`);
   return converted.join(path.sep);
 }
 
@@ -98,7 +99,7 @@ function localCover(src) {
 async function convertJob(job, phrases) {
   const bytes = await fsp.readFile(toLong(job.src));
   const decoded = decodeTextWithInfo(bytes);
-  const prepared = await prepareText(decoded.text, path.basename(job.src), phrases);
+  const prepared = await prepareText(decoded.text, path.basename(job.src), phrases, contextualConversion);
   let cover = null;
   const local = localCover(job.src);
   if (local) {
@@ -202,7 +203,7 @@ async function main() {
       }
     };
     for (let i = 0; i < workerCount; i++) {
-      const worker = new Worker(new URL(import.meta.url), { workerData: { phrases } });
+      const worker = new Worker(new URL(import.meta.url), { workerData: { phrases, contextualConversion } });
       pool.push(worker);
       const pump = () => {
         if (cursor >= queue.length) {

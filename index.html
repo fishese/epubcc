@@ -12,7 +12,10 @@
   </head>
   <body>
     <main>
-      <h1>繁字批量</h1>
+      <header class="site-heading">
+        <h1>繁字批量</h1>
+        <a href="./windows/">下載 Windows 版 ↓</a>
+      </header>
       <p class="lead">把多個 TXT、EPUB 轉成繁體 EPUB。用詞按詞組轉換，所以「後來」不會寫成「后來」，「王后」也不會寫成「王後」。檔案只在這台裝置上處理。</p>
 
       <label>轉換
@@ -20,9 +23,15 @@
           <option value="hk" selected>香港繁體（保留用詞）</option>
           <option value="tw">台灣正體（保留用詞）</option>
           <option value="twp">台灣繁體（轉換用詞）</option>
-          <option value="t">繁體（保留用詞，傳統字形如喫）</option>
+          <option value="t">通用繁體（保留用詞，採用常見字形）</option>
         </select>
       </label>
+
+      <label>
+        <input type="checkbox" id="contextual-conversion" checked aria-describedby="contextual-hint" />
+        使用中文分詞改善繁簡轉換（實驗性）
+      </label>
+      <p class="note small" id="contextual-hint">預設開啟。利用中文詞語邊界改善部分多義字的轉換，但仍可能誤判。</p>
 
       <label>TXT 章節
         <select id="chapters">

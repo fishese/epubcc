@@ -4,9 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import JSZip from "jszip";
+import { convertBatch } from "../windows/convert.mjs";
 import { isLibraryAdPhrase, scanBatchAds, selectSafeLibraryPhrases, stripAds, stripKnownAds } from "./ads.js";
 import { CHAPTER_SEPARATOR, splitChapters } from "./chapters.js";
-import { parseAdSelection, runCli } from "./cli.js";
+import { parseAdSelection, parseArgs, runCli } from "./cli.js";
 import { convertText, DEFAULT_MODE, downloadName } from "./convert.js";
 import { epubToEpub, inspectEpubMeta, txtToEpub, txtToEpubWithInfo } from "./epub.js";
 import { horizontalPunct, verticalParts, verticalPunct } from "./punct.js";
@@ -14,10 +15,15 @@ import { decodeText, decodeTextWithInfo } from "./text-decode.js";
 
 test("four conversion modes handle phrasing, 吃/喫, and regional glyphs", () => {
   assert.equal(DEFAULT_MODE, "hk");
+  assert.equal(parseArgs([]).contextualConversion, true);
+  assert.equal(parseArgs(["--no-contextual-conversion"]).contextualConversion, false);
+  assert.equal(parseArgs(["--no-contextual-conversion", "--contextual-conversion"]).contextualConversion, true);
+  assert.equal(downloadName("叛乱发生.txt"), "叛亂發生.epub");
+  assert.equal(downloadName("叛乱发生.txt", "hk", false), "叛亂髮生.epub");
   assert.equal(convertText("吃饭鼠标里面看着", "hk"), "吃飯鼠標裏面看着");
   assert.equal(convertText("吃饭鼠标里面看着", "tw"), "吃飯鼠標裡面看著");
   assert.equal(convertText("吃饭鼠标里面看着", "twp"), "吃飯滑鼠裡面看著");
-  assert.equal(convertText("吃饭鼠标里面看着", "t"), "喫飯鼠標裏面看着");
+  assert.equal(convertText("吃饭鼠标里面看着", "t"), "吃飯鼠標裏面看着");
 
   assert.equal(convertText("后来王后说后来", "t"), "後來王后說後來");
   assert.equal(convertText("后来王后说后来", "twp"), "後來王后說後來");
@@ -26,6 +32,115 @@ test("four conversion modes handle phrasing, 吃/喫, and regional glyphs", () =
   // Unusual / non-Chinese / rare CJK / emoji characters stay intact; OS-illegal chars & trailing dots are sanitized
   assert.equal(downloadName("《全职高手》✨𠀀★日本語... .txt", "hk"), "《全職高手》✨𠀀★日本語.epub");
   assert.equal(downloadName("a\u0000b\u001fc.txt", "hk"), "a b c.epub");
+});
+
+const ALL_MODES = ["hk", "tw", "twp", "t"];
+
+test("generic traditional uses common variants without losing phrase distinctions", () => {
+  const cases = [
+    ["吃饭吃亏好吃", "吃飯吃虧好吃"],
+    ["为人民服务，因为众人认为", "為人民服務，因為眾人認為"],
+    ["刚才有一个人才", "剛才有一個人才"],
+    ["伪装的嘴唇，神秘的秘密", "偽裝的嘴唇，神秘的秘密"],
+    ["审核皂白", "審核皂白"],
+    ["吃茶小舖和纯吃茶", "喫茶小舖和純喫茶"],
+    ["爲衆纔脣祕覈僞皁喫", "爲衆纔脣祕覈僞皁喫"],
+    ["因为爲人民，刚才纔到", "因為爲人民，剛才纔到"],
+    ["头发发展，干净干什么", "頭髮發展，乾淨幹什麼"],
+    ["后来王后，面包后面", "後來王后，麪包後面"],
+  ];
+  for (const contextual of [false, true]) {
+    for (const [input, expected] of cases) assert.equal(convertText(input, "t", contextual), expected, input);
+    assert.equal(convertText("我吃饭去喫茶店", "t", contextual), "我吃飯去喫茶店");
+    assert.equal(convertText("吃喫为爲众衆伪僞才纔唇脣秘祕核覈皂皁", "t", contextual),
+      "吃喫為爲眾衆偽僞才纔唇脣秘祕核覈皂皁");
+    assert.equal(convertText("软件网络面条", "t", contextual), "軟件網絡麪條");
+  }
+});
+
+test("traditional conversion protects 不是只有 phrases without changing classifiers", () => {
+  for (const mode of ALL_MODES) {
+    for (const contextual of [false, true]) {
+      assert.equal(convertText("是不是只有你自己", mode, contextual), "是不是只有你自己", mode);
+      assert.equal(convertText("不是只有你，还有一只猫", mode, contextual), "不是只有你，還有一隻貓", mode);
+      assert.equal(convertText("那是只猫，是只有三条腿的猫", mode, contextual), "那是隻貓，是隻有三條腿的貓", mode);
+    }
+  }
+});
+
+test("word boundaries resolve competing pairs by default with an explicit opt-out", () => {
+  const input = "叛乱发生，那只能是这样了。";
+  const legacy = "叛亂髮生，那隻能是這樣了。";
+  for (const mode of ALL_MODES) {
+    assert.equal(convertText(input, mode), "叛亂發生，那只能是這樣了。");
+    assert.equal(convertText(input, mode, true), "叛亂發生，那只能是這樣了。");
+    assert.equal(convertText(input, mode, false), legacy);
+    assert.equal(convertText("政府干预，国王后来，信心系数，工人制造，低头发现，严重复发。", mode, true),
+      "政府干預，國王後來，信心係數，工人製造，低頭發現，嚴重復發。");
+    const keep = "一头乱发，那只猫，那只能干的猫，那只能飞的鸟，王后来了。是不是只有你？软件网络。";
+    assert.equal(convertText(keep, mode, true), convertText(keep, mode, false));
+  }
+});
+
+test("contextual conversion keeps 什么 separate from 家 without changing genuine 家什", () => {
+  for (const mode of ALL_MODES) {
+    assert.equal(convertText("他是裴家什么人", mode, true), "他是裴家什麼人");
+    assert.equal(convertText("他是裴家什么人", mode, false), "他是裴傢什麼人");
+    assert.equal(convertText("我家什麼都有，他家什么也沒有。收拾家什。", mode, true),
+      "我家什麼都有，他家什麼也沒有。收拾傢什。");
+    assert.equal(convertText("他家什麽人", mode, true), "他家什麼人");
+  }
+});
+
+test("short modifiers and competing words on the left preserve unrelated OpenCC readings", () => {
+  for (const mode of ALL_MODES) {
+    for (const [source, expected] of [
+      ["今天又白干活了", "今天又白幹活了"],
+      ["他才干预此事。", "他才干預此事。"],
+      ["树枝才干枯。", "樹枝才乾枯。"],
+      ["别只看价格。", "別只看價格。"],
+      ["战乱发生后", "戰亂發生後"],
+      ["他反复制造噪音。", "他反覆製造噪音。"],
+      ["请满足下面条件。", "請滿足下面條件。"],
+    ]) assert.equal(convertText(source, mode, true), expected, source);
+    for (const source of [
+      "那瓶白干酒。", "他很有才干。", "衣服才干透了。", "一头乱发出现在门口。",
+      "下面条吃。", "这套反复制技术", "王后来了。", "那只能飞的鸟。",
+    ]) assert.equal(convertText(source, mode, true), convertText(source, mode, false), source);
+  }
+});
+
+test("overlap correction skips length-changing regional phrases", () => {
+  assert.equal(convertText("叛乱发生，互联网", "twp", true), "叛亂髮生，網際網路");
+  assert.equal(convertText("叛乱发生，软件", "twp", true), "叛亂發生，軟體");
+  assert.equal(convertText("叛乱发生\n互联网", "twp"), "叛亂發生\n網際網路");
+  assert.equal(convertText(null), "");
+  assert.equal(convertText(123, "t", true), "123");
+});
+
+test("missing and character-only segmenters fall back without repeated probes", async t => {
+  const original = Object.getOwnPropertyDescriptor(Intl, "Segmenter");
+  t.after(() => {
+    if (original) Object.defineProperty(Intl, "Segmenter", original);
+    else delete Intl.Segmenter;
+  });
+  let calls = 0;
+  for (const implementation of [undefined, class {
+    segment(text) {
+      calls++;
+      return { containing: i => ({ index: i, segment: text[i] }) };
+    }
+  }]) {
+    Intl.Segmenter = implementation;
+    const { convertText } = await import(implementation ? "./convert.js?chars" : "./convert.js?missing");
+    const input = "叛乱发生，那只能是这样了。";
+    const normal = convertText(input, "hk", false);
+    assert.equal(convertText("吃饭", "hk", true), "吃飯");
+    assert.equal(calls, 0);
+    assert.equal(convertText(input, "hk", true), normal);
+    assert.equal(convertText(input, "hk", true), normal);
+  }
+  assert.equal(calls, 1);
 });
 
 test("unicode and Chinese encodings decode reliably including BOM-less edge cases", () => {
@@ -318,6 +433,41 @@ test("punctuation preserves English contractions and vertical upright tokens", (
   ]);
 });
 
+test("browser worker converts TXT names, metadata, chapter headings, navigation and prose", async t => {
+  const previous = globalThis.self;
+  t.after(() => {
+    if (previous === undefined) delete globalThis.self;
+    else globalThis.self = previous;
+  });
+  let receive, reply;
+  globalThis.self = {
+    addEventListener(type, handler) { if (type === "message") receive = handler; },
+    postMessage(message) { reply = message; },
+  };
+  await import("./worker.js");
+  for (const contextualConversion of [false, true]) {
+    const title = contextualConversion ? "叛亂發生" : "叛亂髮生";
+    const author = contextualConversion ? "裴家什麼人" : "裴傢什麼人";
+    await receive({ data: {
+      id: 1, type: "convert", filename: "叛乱发生.txt",
+      bytes: Buffer.from("作者：裴家什么人\n第一章 叛乱发生\n我吃饭去喫茶店。不是只有你。叛乱发生。"),
+      options: { mode: "t", contextualConversion },
+    } });
+    assert.ok(reply.ok, reply.error);
+    assert.equal(reply.name, title + ".epub");
+    assert.equal(reply.info.author, author);
+    const zip = await JSZip.loadAsync(reply.bytes);
+    const opf = await zip.file("OEBPS/content.opf").async("string");
+    assert.ok(opf.includes("<dc:creator>" + author + "</dc:creator>"));
+    assert.ok(opf.includes("<dc:title>" + title + "</dc:title>"));
+    const nav = await zip.file("OEBPS/nav.xhtml").async("string");
+    assert.ok(nav.includes("第一章 " + title));
+    const chapter = await zip.file("OEBPS/c2.xhtml").async("string");
+    assert.ok(chapter.includes("<title>第一章 " + title + "</title>"));
+    assert.ok(chapter.includes("我吃飯去喫茶店。不是只有你。" + title + "。"));
+  }
+});
+
 test("txtToEpub handles single-newline paragraphs, illegal XML chars, author metadata, and OPF marker", async () => {
   const text = "书名：《测试》\n作者：蝴蝶蓝\n\n第一章 启程\n　　第一段\f有换页符\x1a\n　　第二段来了";
   const result = await txtToEpubWithInfo("《测试》.txt", Buffer.from(text), {
@@ -358,7 +508,8 @@ test("epubToEpub preserves uncompressed mimetype, converts toc.ncx & nav.xhtml, 
     `<?xml version="1.0" encoding="UTF-8"?>
 <opf:package xmlns:opf="http://www.idpf.org/2007/opf" version="2.0">
   <opf:metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-    <dc:title>后来</dc:title>
+    <dc:title>后来叛乱发生</dc:title>
+    <dc:creator>裴家什么人</dc:creator>
     <dc:language>zh-CN</dc:language>
   </opf:metadata>
   <opf:manifest>
@@ -377,22 +528,34 @@ test("epubToEpub preserves uncompressed mimetype, converts toc.ncx & nav.xhtml, 
     `<?xml version="1.0" encoding="UTF-8"?>
 <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
   <docTitle><text>后来</text></docTitle>
-  <navMap><navPoint id="n1" playOrder="1"><navLabel><text>第一章 启程</text></navLabel><content src="Text/ch1.xhtml"/></navPoint></navMap>
+  <navMap><navPoint id="n1" playOrder="1"><navLabel><text>第一章 启程 叛乱发生</text></navLabel><content src="Text/ch1.xhtml"/></navPoint></navMap>
 </ncx>`,
   );
   srcZip.file(
     "OEBPS/nav.xhtml",
     `<?xml version="1.0" encoding="UTF-8"?>
-<html xmlns="http://www.w3.org/1999/xhtml"><body><nav><ol><li><a href="Text/ch1.xhtml">第一章 启程</a></li></ol></nav></body></html>`,
+<html xmlns="http://www.w3.org/1999/xhtml"><body><nav><ol><li><a href="Text/ch1.xhtml">第一章 启程 叛乱发生</a></li></ol></nav></body></html>`,
   );
   srcZip.file(
     "OEBPS/Text/ch1.xhtml",
     `<?xml version="1.0" encoding="UTF-8"?>
-<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第一章 启程</title></head><body><p>后来吃饭了。</p></body></html>`,
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第一章 启程 叛乱发生</title></head><body><p>后来吃饭了。<em>叛乱发生</em><code>叛乱发生</code></p></body></html>`,
   );
 
   const srcBytes = await srcZip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
-  const outBytes = await epubToEpub(srcBytes, { mode: "hk", punct: "vertical" });
+  const outBytes = await epubToEpub(srcBytes, { mode: "hk", punct: "vertical", contextualConversion: false });
+
+  const contextual = await JSZip.loadAsync(await epubToEpub(srcBytes, {
+    mode: "hk", punct: "vertical", contextualConversion: true,
+  }));
+  const opf = await contextual.file("OEBPS/meta/content.opf").async("string");
+  assert.match(opf, /後來叛亂發生/);
+  assert.match(opf, /裴家什麼人/);
+  for (const name of ["toc.ncx", "nav.xhtml", "Text/ch1.xhtml"]) {
+    const xml = await contextual.file("OEBPS/" + name).async("string");
+    assert.match(xml, /第一章 啓程 叛亂發生|第一章 啟程 叛亂發生/);
+    if (name.endsWith("ch1.xhtml")) assert.match(xml, /<em>叛亂發生<\/em><code>叛乱发生<\/code>/);
+  }
 
   // Verify mimetype is stored uncompressed (ZIP compression method 0 at offset 8)
   assert.equal(outBytes[8] | (outBytes[9] << 8), 0);
@@ -408,6 +571,7 @@ test("epubToEpub preserves uncompressed mimetype, converts toc.ncx & nav.xhtml, 
   assert.match(nav, /第一章 啓程|第一章 啟程/);
   const ch1 = await outZip.file("OEBPS/Text/ch1.xhtml").async("string");
   assert.match(ch1, /後來吃飯了/);
+  assert.match(ch1, /叛亂髮生/);
   // Duplicate itemref must not inject <style> twice
   assert.equal((ch1.match(/<style/g) || []).length, 1);
 });
@@ -584,6 +748,63 @@ test("volume heading before chapter 1 keeps hierarchy and prose lists do not fal
   );
   assert.match(chapters[1].body, /他买了第一册、第二卷/);
   assert.match(chapters[1].body, /第一部，她看了三遍！/);
+});
+
+test("older EPUB markers still require force and confirmation with contextual conversion", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "epubcc-marked-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const input = path.join(root, "old.epub");
+  const zip = await JSZip.loadAsync(await txtToEpub("old.txt", Buffer.from("喫飯")));
+  const opf = await zip.file("OEBPS/content.opf").async("string");
+  zip.file("OEBPS/content.opf", opf.replace(/property="epubcc:version">[^<]*/, 'property="epubcc:version">1.0'));
+  const bytes = await zip.generateAsync({ type: "nodebuffer" });
+  await fs.writeFile(input, bytes);
+  const out = path.join(root, "out");
+  const args = [input, "--mode=t", "--contextual-conversion", "--no-ads-library", "-o", out];
+  let prompts = 0;
+  const io = { log() {}, warn() {}, prompt: async () => { prompts++; return "c"; } };
+  assert.equal((await runCli(args, io)).skipped, 1);
+  assert.equal(prompts, 0);
+  assert.equal((await runCli([...args, "--force"], io)).converted, 1);
+  assert.equal(prompts, 1);
+  assert.deepEqual(await fs.readFile(input), bytes);
+  const updated = await JSZip.loadAsync(await fs.readFile(path.join(out, "old.epub")));
+  const metadata = await updated.file("OEBPS/content.opf").async("string");
+  assert.match(metadata, /property="epubcc:version">1\.1</);
+  assert.equal(metadata.match(/epubcc:version/g).length, 1);
+});
+
+test("Windows batches isolate outputs, number collisions and skip marked EPUBs", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "epubcc-gui-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const files = ["叛乱发生.txt", "叛亂發生.txt"].map(name => path.join(root, name));
+  for (const file of files) await fs.writeFile(file, "第一章 叛乱发生\n我家什么都有");
+  const request = ["t", "horizontal", "auto", "on", root, ...files];
+  const first = await convertBatch(request.join("\r\n"), () => {});
+  assert.equal(first.converted, 2);
+  assert.deepEqual((await fs.readdir(first.output)).sort(), ["叛亂發生 (2).epub", "叛亂發生.epub"]);
+  const marked = path.join(first.output, "叛亂發生.epub");
+  const second = await convertBatch(["t", "horizontal", "auto", "off", root, files[0], marked].join("\n"), () => {});
+  assert.notEqual(second.output, first.output);
+  assert.equal(second.skipped, 1);
+  assert.deepEqual(await fs.readdir(second.output), ["叛亂髮生.epub"]);
+  assert.equal(await fs.readFile(files[0], "utf8"), "第一章 叛乱发生\n我家什么都有");
+});
+
+test("CLI contextual flag reaches batch content, filenames and both directory paths", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "epubcc-context-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const src = path.join(root, "src");
+  const out = path.join(root, "out");
+  await fs.mkdir(path.join(src, "叛乱发生"), { recursive: true });
+  await fs.writeFile(path.join(src, "叛乱发生", "裴家什么人.txt"), "第一章 叛乱发生\n叛乱发生，软件");
+  const args = [src, "--contextual-conversion", "--mode=twp", "--batch-size=1", "--no-ads-library"];
+  for (const dest of [out, src]) {
+    const result = await runCli(dest === src ? args : [...args, "-o", dest], { log() {}, warn() {} });
+    assert.equal(result.converted, 1);
+    const zip = await JSZip.loadAsync(await fs.readFile(path.join(dest, "叛亂發生", "裴家什麼人.epub")));
+    assert.match(await zip.file("OEBPS/c1.xhtml").async("string"), /叛亂發生，軟體/);
+  }
 });
 
 test("CLI converts recursively with Chinese paths, renames subfolders, safely deletes sources, and skips marked EPUBs", async () => {
