@@ -6,10 +6,11 @@ import { convertText, MODES } from "../src/convert.js";
 // One UTF-8 line per field. Windows paths cannot contain line breaks.
 // Never parse arbitrary GUI text as command-line switches.
 export async function convertBatch(request, log = console.log) {
-  const [mode, punct, chapters, context, parent, ...inputs] = request.split(/\r?\n/);
+  const [mode, punct, chapters, context, filenames, parent, ...inputs] = request.split(/\r?\n/);
   const files = inputs.filter(Boolean);
   if (!MODES.some(m => m.value === mode) || !["horizontal", "vertical", "none"].includes(punct)
     || !["auto", "heading", "ellipsis"].includes(chapters) || !["on", "off"].includes(context)
+    || !["on", "off"].includes(filenames)
     || !parent || !path.isAbsolute(parent) || !files.length || !files.every(f => path.isAbsolute(f))) {
     throw new Error("請選擇來源檔案和輸出位置。");
   }
@@ -22,7 +23,8 @@ export async function convertBatch(request, log = console.log) {
   const result = await runCli([
     "--mode", mode, "--punct", punct, "--chapters", chapters,
     context === "on" ? "--contextual-conversion" : "--no-contextual-conversion",
+    ...(filenames === "on" ? ["--convert-filenames"] : []),
     "--no-ads-library", "--yes", "--out-dir", output, ...files,
-  ], { uniqueNames: true, log, warn: log });
+  ], { log, warn: log });
   return { ...result, output };
 }

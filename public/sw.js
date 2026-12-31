@@ -1,5 +1,5 @@
 const SHARE_CACHE = "epubcc-share";
-const APP_CACHE = "epubcc-app-v4";
+const APP_CACHE = "epubcc-app-v5";
 
 function scopePath() {
   return new URL(self.registration.scope).pathname;

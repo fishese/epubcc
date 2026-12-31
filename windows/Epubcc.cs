@@ -12,6 +12,7 @@ class Epubcc : Form {
     readonly TextBox destination = new TextBox { ReadOnly = true };
     readonly TextBox log = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical };
     readonly CheckBox context = new CheckBox { Text = "使用中文分詞改善繁簡轉換（實驗性）", Checked = true };
+    readonly CheckBox filenames = new CheckBox { Text = "將輸出檔名轉為繁體" };
     readonly Button start = new Button { Text = "開始轉換" };
     readonly Button open = new Button { Text = "開啟輸出資料夾", Enabled = false };
     readonly ComboBox mode, punct, chapters;
@@ -69,7 +70,8 @@ class Epubcc : Form {
         mode = Choices(16, 276, "香港繁體（保留用詞）", "台灣正體（保留用詞）", "台灣繁體（轉換用詞）", "通用繁體（常見字形）");
         punct = Choices(302, 166, "橫排", "直排", "不改標點");
         chapters = Choices(478, 214, "自動偵測", "章節標題", "三十個省略號");
-        Place(context, 16, 272, 410, 30);
+        Place(context, 16, 272, 370, 30);
+        Place(filenames, 396, 272, 296, 30);
         Place(new Button { Text = "輸出位置…" }, 16, 310, 116, 32).Click += delegate {
             using (var d = new FolderBrowserDialog { SelectedPath = destination.Text })
                 if (d.ShowDialog(this) == DialogResult.OK) destination.Text = d.SelectedPath;
@@ -113,7 +115,7 @@ class Epubcc : Form {
             new[] { "hk", "tw", "twp", "t" }[mode.SelectedIndex],
             new[] { "horizontal", "vertical", "none" }[punct.SelectedIndex],
             new[] { "auto", "heading", "ellipsis" }[chapters.SelectedIndex],
-            context.Checked ? "on" : "off", destination.Text
+            context.Checked ? "on" : "off", filenames.Checked ? "on" : "off", destination.Text
         }.Concat(inputs.Items.Cast<string>()).ToArray();
         busy = true;
         output = null;

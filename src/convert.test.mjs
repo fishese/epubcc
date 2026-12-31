@@ -18,8 +18,11 @@ test("four conversion modes handle phrasing, 吃/喫, and regional glyphs", () =
   assert.equal(parseArgs([]).contextualConversion, true);
   assert.equal(parseArgs(["--no-contextual-conversion"]).contextualConversion, false);
   assert.equal(parseArgs(["--no-contextual-conversion", "--contextual-conversion"]).contextualConversion, true);
-  assert.equal(downloadName("叛乱发生.txt"), "叛亂發生.epub");
-  assert.equal(downloadName("叛乱发生.txt", "hk", false), "叛亂髮生.epub");
+  assert.equal(parseArgs([]).convertFilenames, false);
+  assert.equal(downloadName("叛乱发生.txt"), "叛乱发生.epub");
+  assert.equal(downloadName("叛乱发生.epub"), "叛乱发生.epub");
+  assert.equal(downloadName("叛乱发生.txt", { convertFilenames: true }), "叛亂發生.epub");
+  assert.equal(downloadName("叛乱发生.txt", { convertFilenames: true, contextualConversion: false }), "叛亂髮生.epub");
   assert.equal(convertText("吃饭鼠标里面看着", "hk"), "吃飯鼠標裏面看着");
   assert.equal(convertText("吃饭鼠标里面看着", "tw"), "吃飯鼠標裡面看著");
   assert.equal(convertText("吃饭鼠标里面看着", "twp"), "吃飯滑鼠裡面看著");
@@ -27,11 +30,11 @@ test("four conversion modes handle phrasing, 吃/喫, and regional glyphs", () =
 
   assert.equal(convertText("后来王后说后来", "t"), "後來王后說後來");
   assert.equal(convertText("后来王后说后来", "twp"), "後來王后說後來");
-  assert.equal(downloadName("后来王后.txt", "hk"), "後來王后.epub");
-  assert.equal(downloadName("Notes.epub", "hk"), "Notes.epub");
+  assert.equal(downloadName("后来王后.txt", { convertFilenames: true }), "後來王后.epub");
+  assert.equal(downloadName("Notes.epub", { convertFilenames: true }), "Notes.epub");
   // Unusual / non-Chinese / rare CJK / emoji characters stay intact; OS-illegal chars & trailing dots are sanitized
-  assert.equal(downloadName("《全职高手》✨𠀀★日本語... .txt", "hk"), "《全職高手》✨𠀀★日本語.epub");
-  assert.equal(downloadName("a\u0000b\u001fc.txt", "hk"), "a b c.epub");
+  assert.equal(downloadName("《全职高手》✨𠀀★日本語... .txt", { convertFilenames: true }), "《全職高手》✨𠀀★日本語.epub");
+  assert.equal(downloadName("a\u0000b\u001fc.txt", { convertFilenames: true }), "a b c.epub");
 });
 
 const ALL_MODES = ["hk", "tw", "twp", "t"];
@@ -451,7 +454,7 @@ test("browser worker converts TXT names, metadata, chapter headings, navigation 
     await receive({ data: {
       id: 1, type: "convert", filename: "叛乱发生.txt",
       bytes: Buffer.from("作者：裴家什么人\n第一章 叛乱发生\n我吃饭去喫茶店。不是只有你。叛乱发生。"),
-      options: { mode: "t", contextualConversion },
+      options: { mode: "t", contextualConversion, convertFilenames: true },
     } });
     assert.ok(reply.ok, reply.error);
     assert.equal(reply.name, title + ".epub");
@@ -779,16 +782,32 @@ test("Windows batches isolate outputs, number collisions and skip marked EPUBs",
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const files = ["叛乱发生.txt", "叛亂發生.txt"].map(name => path.join(root, name));
   for (const file of files) await fs.writeFile(file, "第一章 叛乱发生\n我家什么都有");
-  const request = ["t", "horizontal", "auto", "on", root, ...files];
+  const request = ["t", "horizontal", "auto", "on", "on", root, ...files];
   const first = await convertBatch(request.join("\r\n"), () => {});
   assert.equal(first.converted, 2);
   assert.deepEqual((await fs.readdir(first.output)).sort(), ["叛亂發生 (2).epub", "叛亂發生.epub"]);
   const marked = path.join(first.output, "叛亂發生.epub");
-  const second = await convertBatch(["t", "horizontal", "auto", "off", root, files[0], marked].join("\n"), () => {});
+  const second = await convertBatch(["t", "horizontal", "auto", "off", "off", root, files[0], marked].join("\n"), () => {});
   assert.notEqual(second.output, first.output);
   assert.equal(second.skipped, 1);
-  assert.deepEqual(await fs.readdir(second.output), ["叛亂髮生.epub"]);
+  assert.deepEqual(await fs.readdir(second.output), ["叛乱发生.epub"]);
   assert.equal(await fs.readFile(files[0], "utf8"), "第一章 叛乱发生\n我家什么都有");
+});
+
+test("CLI keeps filenames by default, converts titles and protects existing EPUBs", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "epubcc-names-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const src = path.join(root, "叛乱发生.txt");
+  const book = path.join(root, "叛乱发生.epub");
+  await fs.writeFile(src, "第一章 叛乱发生\n吃饭");
+  const io = { log() {}, warn() {} };
+  await runCli([src, "--no-ads-library"], io);
+  const original = await fs.readFile(book);
+  assert.equal((await inspectEpubMeta(original)).title, "叛亂發生");
+  const result = await runCli([book, "--force", "--yes", "--no-ads-library"], io);
+  assert.equal(result.converted, 1);
+  assert.deepEqual(await fs.readFile(book), original);
+  await fs.access(path.join(root, "叛乱发生 (2).epub"));
 });
 
 test("CLI contextual flag reaches batch content, filenames and both directory paths", async t => {
@@ -798,7 +817,7 @@ test("CLI contextual flag reaches batch content, filenames and both directory pa
   const out = path.join(root, "out");
   await fs.mkdir(path.join(src, "叛乱发生"), { recursive: true });
   await fs.writeFile(path.join(src, "叛乱发生", "裴家什么人.txt"), "第一章 叛乱发生\n叛乱发生，软件");
-  const args = [src, "--contextual-conversion", "--mode=twp", "--batch-size=1", "--no-ads-library"];
+  const args = [src, "--convert-filenames", "--contextual-conversion", "--mode=twp", "--batch-size=1", "--no-ads-library"];
   for (const dest of [out, src]) {
     const result = await runCli(dest === src ? args : [...args, "-o", dest], { log() {}, warn() {} });
     assert.equal(result.converted, 1);
@@ -841,7 +860,7 @@ test("CLI converts recursively with Chinese paths, renames subfolders, safely de
     assert.equal(aborted.converted, 0);
 
     // 2. Confirming "c" converts TXT & EPUB, deletes TXT source, preserves in-place Notes.epub, renames subfolder
-    const run1 = await runCli([tmpRoot, "--delete-source", "--mode", "tw"], {
+    const run1 = await runCli([tmpRoot, "--convert-filenames", "--delete-source", "--mode", "tw"], {
       ...silentIo,
       prompt: async () => "c",
     });

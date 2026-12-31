@@ -209,8 +209,8 @@ export function convertPathSegment(name, mode = DEFAULT_MODE, contextualConversi
   return sanitizeOsName(String(name ?? ""));
 }
 
-export function downloadName(filename, mode = DEFAULT_MODE, contextualConversion = true) {
+export function downloadName(filename, { mode, contextualConversion, convertFilenames = false } = {}) {
   const base = filename.replace(/\.(txt|epub)$/i, "");
-  const converted = convertPathSegment(base, mode, contextualConversion);
+  const converted = convertFilenames ? convertPathSegment(base, mode, contextualConversion) : sanitizeOsName(base);
   return `${converted || "book"}.epub`;
 }

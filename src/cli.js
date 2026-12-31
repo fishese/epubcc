@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import readline from "node:readline/promises";
@@ -24,6 +25,7 @@ export function parseArgs(argv) {
     recursive: true,
     deleteSource: false,
     convertDirs: true,
+    convertFilenames: false,
     outDir: "",
     scanAds: false,
     adsLibraryPath: DEFAULT_ADS_LIBRARY_PATH,
@@ -42,6 +44,7 @@ export function parseArgs(argv) {
     else if (arg === "-r" || arg === "--recursive") opts.recursive = true;
     else if (arg === "--no-recursive") opts.recursive = false;
     else if (arg === "--delete-source" || arg === "--remove-source") opts.deleteSource = true;
+    else if (arg === "--convert-filenames") opts.convertFilenames = true;
     else if (arg === "--no-convert-dirs") opts.convertDirs = false;
     else if (arg === "--contextual-conversion") opts.contextualConversion = true;
     else if (arg === "--no-contextual-conversion") opts.contextualConversion = false;
@@ -82,6 +85,7 @@ export const HELP_TEXT = `用法：epubcc [選項] <檔案或資料夾...>
   --no-recursive                只處理第一層，不進入子資料夾
   --delete-source               轉換驗證成功後刪除來源檔案
   -o, --out-dir <資料夾>        輸出到指定資料夾（保留轉換後的子目錄結構）
+  --convert-filenames           將輸出檔名轉為繁體（預設保留原檔名）
   --no-convert-dirs             不將子資料夾名稱轉成繁體
   --scan-ads                    先掃描 TXT 重複廣告／浮水印，經確認後才移除並存入字詞庫
   --ads-library <路徑>          指定已確認移除字詞庫 JSON 路徑（預設：ads-library.json）
@@ -277,7 +281,7 @@ async function renameSubdirsBottomUp(rootDirs, { mode, contextualConversion, dry
 }
 
 function buildTargetPath(fileEntry, opts) {
-  const outName = downloadName(path.basename(fileEntry.filePath), opts.mode, opts.contextualConversion);
+  const outName = downloadName(path.basename(fileEntry.filePath), opts);
   if (!opts.outDir) {
     return path.join(path.dirname(fileEntry.filePath), outName);
   }
@@ -405,13 +409,14 @@ export async function runCli(argv, io = {}) {
   const warn = io.warn || ((msg) => console.warn(msg));
   const progress = createProgressWriter(io);
   const opts = parseArgs(argv);
-  // The desktop app writes into a fresh folder, where multiple inputs can
-  // still collapse to the same Traditional name (including TXT/EPUB pairs).
+  // TXT and EPUB inputs can share a stem. Only replace an input in place
+  // when the user explicitly requested source removal.
   const reserved = new Set();
-  function outputPath(candidate) {
-    if (!io.uniqueNames) return candidate;
+  function outputPath(candidate, source) {
+    const inPlace = opts.deleteSource && canonicalPath(candidate) === canonicalPath(source);
+    const taken = target => reserved.has(canonicalPath(target)) || (existsSync(target) && !(inPlace && target === candidate));
     let target = candidate;
-    for (let i = 2; reserved.has(canonicalPath(target)); i++) {
+    for (let i = 2; taken(target); i++) {
       target = candidate.slice(0, -5) + " (" + i + ").epub";
     }
     reserved.add(canonicalPath(target));
@@ -537,7 +542,7 @@ export async function runCli(argv, io = {}) {
     for (let i = 0; i < batch.length; i++) {
       globalIndex++;
       const entry = batch[i];
-      const targetPath = outputPath(buildTargetPath(entry, opts));
+      const targetPath = outputPath(buildTargetPath(entry, opts), entry.filePath);
       const samePath = canonicalPath(entry.filePath) === canonicalPath(targetPath);
 
       if (opts.dryRun) {
@@ -571,8 +576,9 @@ export async function runCli(argv, io = {}) {
         } catch (writeErr) {
           // If converted filename fails OS path validation, fall back to original filename stem
           const fallbackName = `${path.basename(entry.filePath).replace(/\.(txt|epub)$/i, "")}.epub`;
-          const fallbackPath = outputPath(path.join(path.dirname(targetPath), fallbackName));
-          if (canonicalPath(fallbackPath) !== canonicalPath(targetPath)) {
+          const fallback = path.join(path.dirname(targetPath), fallbackName);
+          if (canonicalPath(fallback) !== canonicalPath(targetPath)) {
+            const fallbackPath = outputPath(fallback, entry.filePath);
             await atomicWriteFile(fallbackPath, result.bytes);
             finalTargetPath = fallbackPath;
           } else {

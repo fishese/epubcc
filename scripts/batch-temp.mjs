@@ -358,6 +358,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--root" && argv[i + 1]) opts.root = argv[++i];
+    else if (arg === "--convert-filenames") opts.convertFilenames = true;
     else if (arg === "--contextual-conversion") opts.contextualConversion = true;
     else if (arg === "--no-contextual-conversion") opts.contextualConversion = false;
     else if (arg === "--limit" && argv[i + 1]) opts.limit = Number(argv[++i]) || 0;
@@ -391,12 +392,12 @@ async function walkSources(root, outRoot) {
   return { files, iso };
 }
 
-function destFor(src, root, outRoot, txtStems, contextualConversion) {
+function destFor(src, root, outRoot, txtStems, { contextualConversion, convertFilenames }) {
   const ext = path.extname(src).toLowerCase();
   const stem = path.basename(src, ext);
   const relDir = path.dirname(path.relative(root, src));
   const siblingKey = path.join(path.dirname(src), stem).toLowerCase();
-  const convertedStem = convertPathSegment(stem, MODE, contextualConversion);
+  const convertedStem = convertFilenames ? convertPathSegment(stem, MODE, contextualConversion) : stem;
   let name = `${convertedStem}.epub`;
   if (ext !== ".txt" && txtStems.has(siblingKey)) name = `${convertedStem}${ext}.epub`;
   const outDir =
@@ -482,7 +483,7 @@ async function main() {
   const jobs = [];
   let skipped = 0;
   for (const src of sources) {
-    const dest = destFor(src, opts.root, opts.out, txtStems, opts.contextualConversion);
+    const dest = destFor(src, opts.root, opts.out, txtStems, opts);
     const rel = path.relative(opts.root, src);
     if (await existingEpub(dest)) {
       skipped += 1;

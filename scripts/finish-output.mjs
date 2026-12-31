@@ -225,6 +225,7 @@ async function mapPool(items, limit, worker) {
 }
 
 function convertFileName(name) {
+  if (!process.argv.includes("--convert-filenames")) return name;
   const ext = path.extname(name);
   if (ext === ".log" || ext === ".json") return name;
   const stem = path.basename(name, ext);

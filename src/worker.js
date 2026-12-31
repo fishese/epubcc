@@ -27,7 +27,7 @@ self.addEventListener("message", async (event) => {
       const result = isTxt
         ? await txtToEpubWithInfo(filename, input, options)
         : await epubToEpubWithInfo(input, options);
-      const name = downloadName(filename, options.mode, options.contextualConversion);
+      const name = downloadName(filename, options);
       const buffer = result.bytes.buffer.slice(
         result.bytes.byteOffset,
         result.bytes.byteOffset + result.bytes.byteLength,

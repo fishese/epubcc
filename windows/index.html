@@ -3,39 +3,39 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>下載 Windows 圖形版與命令列版（CLI）｜繁字批量 epubcc</title>
+    <title>下載 Windows版與命令列版（CLI）｜繁字批量 epubcc</title>
     <link rel="icon" href="/icon-192.png" />
     <link rel="stylesheet" href="../src/style.css" />
   </head>
   <body>
     <main class="desktop">
       <a href="../">← 回到網頁版</a>
-      <h1>繁字批量 Windows 版</h1>
+      <h1>繁字批量 Windows版</h1>
       <p>拖入 TXT、EPUB 或整個資料夾，批量轉成繁體 EPUB。內建中文分詞，解壓縮後即可離線使用。書籍只在電腦上處理。</p>
-      <a class="download" href="https://github.com/fishese/epubcc/releases/download/v1.1.0/epubcc-win-x64.zip">下載圖形版 ↓</a>
+      <a class="download" href="https://github.com/fishese/epubcc/releases/download/v1.2.0/epubcc-win-x64.zip">Windows版 ↓</a>
       <a href="#cli">命令列版（CLI）下載與範例</a>
-      <p class="note small">Windows 10 / 11（x64） · v1.1.0 · ZIP 約 34 MB</p>
-      <h2>圖形版使用方式</h2>
+      <p class="note small">Windows 10 / 11（x64） · v1.2.0 · ZIP 約 34 MB</p>
+      <h2>Windows版使用方式</h2>
       <ol>
         <li>在 ZIP 上按右鍵，選「解壓縮全部」。保留 <code>runtime</code> 資料夾，開啟同一層的 <code>epubcc.exe</code>。</li>
-        <li>加入檔案或資料夾，選擇繁體模式、排版與輸出位置。資料夾會包含所有子資料夾。</li>
+        <li>加入檔案或資料夾，選擇繁體模式、排版與輸出位置。預設保留原檔名，勾選「將輸出檔名轉為繁體」即可一併轉換檔名。</li>
         <li>按「開始轉換」，完成後按「開啟輸出資料夾」。每批會建立新資料夾，原檔會保留。</li>
       </ol>
-      <img src="/windows-preview.png" width="714" height="624" alt="繁字批量的 Windows 介面，可選擇繁體模式、標點、章節與中文分詞。" />
+      <img src="/windows-preview.png" width="714" height="624" alt="繁字批量的 Windows 介面，可選擇繁體模式、標點、章節、中文分詞與檔名轉換。" />
       <p>中文分詞預設開啟，能改善部分多義字的轉換，但仍可能誤判。程式會略過已由 epubcc 轉換的 EPUB。要重新轉換，建議使用原始簡體檔案。</p>
-      <p class="note">程式尚未數位簽署，Windows 可能會顯示警告。可在 <a href="https://github.com/fishese/epubcc/releases/tag/v1.1.0">GitHub 發行頁面</a>確認下載來源。</p>
+      <p class="note">程式尚未數位簽署，Windows 可能會顯示警告。可在 <a href="https://github.com/fishese/epubcc/releases/tag/v1.2.0">GitHub 發行頁面</a>確認下載來源。</p>
       <details>
-        <summary>圖形版 ZIP 的 SHA-256 校驗碼</summary>
-        <code>44e971f5fe5433a7d8e1ccfd3896ee64324549a6a71adfba6f9b1d50e20acd0b</code>
+        <summary>Windows版 ZIP 的 SHA-256 校驗碼</summary>
+        <code>a3fa826cb79fecd399ba3e833e7ebb8f05670b6e6e4bdce5bca9bdf0d42fbfdf</code>
       </details>
       <section id="cli">
         <h2>Windows 命令列版（CLI）</h2>
-        <p>使用 PowerShell 或命令提示字元批量轉換書籍。內建 Node.js 和中文分詞，可獨立使用，不必安裝圖形版。</p>
-        <a class="download" href="https://github.com/fishese/epubcc/releases/download/v1.1.0/epubcc-cli-win-x64.zip">下載 Windows CLI ↓</a>
-        <p class="note small">Windows 10 / 11（x64） · v1.1.0 · ZIP 約 34 MB</p>
+        <p>使用 PowerShell 或命令提示字元批量轉換書籍。內建 Node.js 和中文分詞，解壓縮後即可獨立使用。</p>
+        <a class="download" href="https://github.com/fishese/epubcc/releases/download/v1.2.0/epubcc-cli-win-x64.zip">下載 Windows CLI ↓</a>
+        <p class="note small">Windows 10 / 11（x64） · v1.2.0 · ZIP 約 34 MB</p>
         <details>
           <summary>命令列版 ZIP 的 SHA-256 校驗碼</summary>
-          <code>35bdbfbc8356a436658bb393a0c908f0c093287a9052aa80b488d9d2ea413bed</code>
+          <code>4ea1241e4047e948b1ece773bccf6e88395e71920693c1900c456d6110ad8c3e</code>
         </details>
         <h3>指令範例</h3>
         <p>將 ZIP 解壓縮全部，保留 <code>runtime</code> 資料夾。在 <code>epubcc.cmd</code> 所在的資料夾開啟終端機，將範例中的檔案與資料夾名稱換成自己的路徑。</p>
@@ -43,13 +43,15 @@
         <pre><code>.\epubcc.cmd --help</code></pre>
         <p>預覽整個資料夾和子資料夾的轉換結果，不寫入檔案</p>
         <pre><code>.\epubcc.cmd ".\原書" -o ".\繁體版" --dry-run</code></pre>
-        <p>將一本 TXT 轉成香港繁體 EPUB，保留原用詞</p>
+        <p>保留原檔名，將 TXT 轉成香港繁體（輸出「西游记.epub」）</p>
         <pre><code>.\epubcc.cmd ".\原書\西游记.txt" --mode hk -o ".\繁體版"</code></pre>
-        <p>批量轉成台灣繁體，轉換用詞並使用直排</p>
-        <pre><code>.\epubcc.cmd ".\原書" --mode twp --punct vertical -o ".\台灣直排版"</code></pre>
+        <p>加上 <code>--convert-filenames</code>，同時轉換檔名（輸出「西遊記.epub」）</p>
+        <pre><code>.\epubcc.cmd ".\原書\西游记.txt" --mode hk --convert-filenames -o ".\繁體版"</code></pre>
+        <p>批量轉成台灣繁體，轉換用詞與檔名，使用直排並保留子資料夾名稱</p>
+        <pre><code>.\epubcc.cmd ".\原書" --mode twp --punct vertical --convert-filenames --no-convert-dirs -o ".\台灣直排版"</code></pre>
         <p>將現有 EPUB 轉為通用繁體，關閉實驗性中文分詞</p>
         <pre><code>.\epubcc.cmd ".\原書\三国演义.epub" --mode t --no-contextual-conversion -o ".\通用版"</code></pre>
-        <p class="note">建議用 <code>-o</code> 指定新的輸出資料夾，避免覆寫同名檔案。省略時會在來源位置寫入，遞迴轉換時也可能重新命名子資料夾。已由 epubcc 轉換的 EPUB 預設會略過，其他 EPUB 會先詢問是否轉換。</p>
+        <p class="note">檔名預設保留，書名與內文仍會轉為繁體。遇到同名檔案時，預設會加上序號。建議用 <code>-o</code> 指定新的輸出資料夾。省略時會在來源位置寫入，遞迴轉換時也可能重新命名子資料夾。已由 epubcc 轉換的 EPUB 預設會略過，其他 EPUB 會先詢問是否轉換。</p>
       </section>
     </main>
   </body>

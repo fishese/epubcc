@@ -17,13 +17,17 @@ All four modes protect 是不是只有 and 不是只有 by default. A classifier
 
 ## Experimental word boundaries
 
-Word boundaries are **on by default** in all four modes. Uncheck **使用中文分詞改善繁簡轉換（實驗性）** in the browser or Windows app, or pass `--no-contextual-conversion` on the CLI to opt out. The positive `--contextual-conversion` flag still works. The browser remembers your choice locally, including a previously saved opt-out. It applies to book text, titles, author metadata, navigation, filenames and converted directory names.
+Word boundaries are **on by default** in all four modes. Uncheck **使用中文分詞改善繁簡轉換（實驗性）** in the browser or Windows app, or pass `--no-contextual-conversion` on the CLI to opt out. The positive `--contextual-conversion` flag still works. The browser remembers your choice locally, including a previously saved opt-out. It applies to book text, titles, author metadata, navigation and any names you choose to convert.
 
 When OpenCC phrases overlap, local Chinese word segmentation can help choose a reading, for example 叛亂發生 instead of 叛亂髮生. It can still misread ambiguous prose and adds processing time. Results depend on the runtime’s `Intl.Segmenter`. If it cannot segment 中国 as a word, overlap correction is skipped. Corrections require matching input and output lengths. In `twp`, a length-changing term such as 互联网 → 網際網路 only disqualifies its own line. Segmentation cannot see across separate XHTML text nodes. The separate 家什么 → 家什麼 rule works without segmentation and keeps genuine 家什 → 傢什.
 
+## Output filenames
+
+The browser, Windows app and CLI keep the original filename by default, with an `.epub` extension and unsafe characters removed. The book title and text still convert. Select **將輸出檔名轉為繁體** or pass `--convert-filenames` to convert the name with the same mode and word boundaries. The browser saves this preference. CLI subfolder conversion is independent and remains on unless you pass `--no-convert-dirs`.
+
 ## Windows desktop (Windows 10 and 11, x64)
 
-[Windows download and instructions](https://fishese.github.io/epubcc/windows/) · [Download portable ZIP](https://github.com/fishese/epubcc/releases/download/v1.1.0/epubcc-win-x64.zip)
+[Windows download and instructions](https://fishese.github.io/epubcc/windows/) · [Download portable ZIP](https://github.com/fishese/epubcc/releases/download/v1.2.0/epubcc-win-x64.zip)
 
 Extract **epubcc-win-x64.zip** to a folder and double-click **epubcc.exe**. Keep the `runtime` folder next to the executable. The app includes Node.js 24 with ICU and checks a Chinese phrase before each batch when segmentation is on. No browser, Node installation or network connection is needed to convert books.
 
@@ -51,16 +55,19 @@ UTF-8, UTF-16 (LE/BE), and UTF-32 (LE/BE), with or without a byte-order mark. GB
 
 ## Local CLI (recursive folder conversion)
 
-[Download Windows CLI (x64)](https://github.com/fishese/epubcc/releases/download/v1.1.0/epubcc-cli-win-x64.zip) · [PowerShell and CMD examples](https://fishese.github.io/epubcc/windows/#cli)
+[Download Windows CLI (x64)](https://github.com/fishese/epubcc/releases/download/v1.2.0/epubcc-cli-win-x64.zip) · [PowerShell and CMD examples](https://fishese.github.io/epubcc/windows/#cli)
 
 Extract the entire ZIP and open a terminal beside `epubcc.cmd`. The portable CLI includes its own runtime. Use `.\epubcc.cmd --help` to see the options. Build it from source with `npm run build:windows -- --cli`.
 
-Use a separate output directory to preserve your originals.
+Use a separate output directory to keep results together. The CLI numbers conflicting names by default. With `--delete-source`, an EPUB can be replaced in place.
 
 ```sh
 # Preview a recursive conversion, then write to a separate folder
 .\epubcc.cmd "D:\Novels" -o "D:\Converted" --dry-run
 .\epubcc.cmd "D:\Novels" -o "D:\Converted" --mode tw --punct vertical
+
+# Convert filenames as well, keeping the original subfolder names
+.\epubcc.cmd "D:\Novels" --convert-filenames --no-convert-dirs -o "D:\Named"
 
 # From the source checkout with Node.js
 node bin/epubcc.js "D:\Novels" --mode hk -o "D:\ConvertedHK"

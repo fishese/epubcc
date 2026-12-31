@@ -40,7 +40,8 @@ function outputRel(src) {
   const file = parts.pop();
   const stem = file.replace(/\.txt$/i, "");
   const converted = parts.map((segment) => convertPathSegment(segment, MODE, contextualConversion));
-  converted.push(`${convertPathSegment(stem, MODE, contextualConversion)}.epub`);
+  const outputStem = process.argv.includes("--convert-filenames") ? convertPathSegment(stem, MODE, contextualConversion) : stem;
+  converted.push(`${outputStem}.epub`);
   return converted.join(path.sep);
 }
 
