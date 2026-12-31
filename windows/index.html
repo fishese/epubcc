@@ -12,30 +12,32 @@
       <a href="../">← 回到網頁版</a>
       <h1>繁字批量 Windows版</h1>
       <p>拖入 TXT、EPUB 或整個資料夾，批量轉成繁體 EPUB。內建中文分詞，解壓縮後即可離線使用。書籍只在電腦上處理。</p>
-      <a class="download" href="https://github.com/fishese/epubcc/releases/download/v1.2.0/epubcc-win-x64.zip">Windows版 ↓</a>
+      <a class="download" href="https://github.com/fishese/epubcc/releases/download/v1.2.1/epubcc-win-x64.zip">Windows版 ↓</a>
       <a href="#cli">命令列版（CLI）下載與範例</a>
-      <p class="note small">Windows 10 / 11（x64） · v1.2.0 · ZIP 約 34 MB</p>
+      <p class="note small">Windows 10 / 11（x64） · v1.2.1 · ZIP 約 34 MB</p>
       <h2>Windows版使用方式</h2>
       <ol>
-        <li>在 ZIP 上按右鍵，選「解壓縮全部」。保留 <code>runtime</code> 資料夾，開啟同一層的 <code>epubcc.exe</code>。</li>
+        <li>在 ZIP 上按右鍵，選「解壓縮全部」。保留 <code>epubcc.exe.config</code> 和 <code>runtime</code> 資料夾，開啟同一層的 <code>epubcc.exe</code>。</li>
         <li>加入檔案或資料夾，選擇繁體模式、排版與輸出位置。預設保留原檔名，勾選「將輸出檔名轉為繁體」即可一併轉換檔名。</li>
-        <li>按「開始轉換」，完成後按「開啟輸出資料夾」。每批會建立新資料夾，原檔會保留。</li>
+        <li>清單已有項目時，再拖入檔案可選「加入清單」、「取代清單」或「取消」。按「清空清單」可一次移除所有項目，不會刪除檔案。</li>
+        <li>按「開始轉換」，完成後按「開啟輸出資料夾」。結果存入所選位置下的 <code>epubcc</code> 資料夾。每批沿用同一資料夾，同名檔案會加上序號，原檔會保留。</li>
       </ol>
-      <img src="/windows-preview.png" width="714" height="624" alt="繁字批量的 Windows 介面，可選擇繁體模式、標點、章節、中文分詞與檔名轉換。" />
+      <p class="note">高解析度螢幕支援逐螢幕縮放（Windows 10 1703 起，需 .NET Framework 4.7 以上）。升級時請解壓縮整個 ZIP，保留設定檔。</p>
+      <img src="/windows-preview.png" width="1422" height="1235" alt="繁字批量的 Windows 介面，可選擇繁體模式、標點、章節、中文分詞與檔名轉換。" />
       <p>中文分詞預設開啟，能改善部分多義字的轉換，但仍可能誤判。程式會略過已由 epubcc 轉換的 EPUB。要重新轉換，建議使用原始簡體檔案。</p>
-      <p class="note">程式尚未數位簽署，Windows 可能會顯示警告。可在 <a href="https://github.com/fishese/epubcc/releases/tag/v1.2.0">GitHub 發行頁面</a>確認下載來源。</p>
+      <p class="note">程式尚未數位簽署，Windows 可能會顯示警告。可在 <a href="https://github.com/fishese/epubcc/releases/tag/v1.2.1">GitHub 發行頁面</a>確認下載來源。</p>
       <details>
         <summary>Windows版 ZIP 的 SHA-256 校驗碼</summary>
-        <code>a3fa826cb79fecd399ba3e833e7ebb8f05670b6e6e4bdce5bca9bdf0d42fbfdf</code>
+        <code>8561eb991bca9551197b3ebc6b4772cc11c9b904bec76caf5b7848ed2d9b1df9</code>
       </details>
       <section id="cli">
         <h2>Windows 命令列版（CLI）</h2>
         <p>使用 PowerShell 或命令提示字元批量轉換書籍。內建 Node.js 和中文分詞，解壓縮後即可獨立使用。</p>
-        <a class="download" href="https://github.com/fishese/epubcc/releases/download/v1.2.0/epubcc-cli-win-x64.zip">下載 Windows CLI ↓</a>
-        <p class="note small">Windows 10 / 11（x64） · v1.2.0 · ZIP 約 34 MB</p>
+        <a class="download" href="https://github.com/fishese/epubcc/releases/download/v1.2.1/epubcc-cli-win-x64.zip">下載 Windows CLI ↓</a>
+        <p class="note small">Windows 10 / 11（x64） · v1.2.1 · ZIP 約 34 MB</p>
         <details>
           <summary>命令列版 ZIP 的 SHA-256 校驗碼</summary>
-          <code>4ea1241e4047e948b1ece773bccf6e88395e71920693c1900c456d6110ad8c3e</code>
+          <code>419b18189aac22fe7ab7c100b39e2b187a77832ee7cdb9bd529bf6b76211f6c3</code>
         </details>
         <h3>指令範例</h3>
         <p>將 ZIP 解壓縮全部，保留 <code>runtime</code> 資料夾。在 <code>epubcc.cmd</code> 所在的資料夾開啟終端機，將範例中的檔案與資料夾名稱換成自己的路徑。</p>

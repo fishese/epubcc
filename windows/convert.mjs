@@ -1,4 +1,4 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { convertText, MODES } from "../src/convert.js";
@@ -18,7 +18,8 @@ export async function convertBatch(request, log = console.log) {
     const ok = convertText("叛乱发生，那只能是这样了。", mode) === "叛亂發生，那只能是這樣了。";
     log(ok ? "中文分詞測試通過" : "注意：中文分詞測試未通過，部分多義字可能轉換錯誤。");
   }
-  const output = await mkdtemp(path.join(parent, "epubcc-"));
+  const output = path.join(parent, "epubcc");
+  await mkdir(output, { recursive: true });
   log("輸出：" + output);
   const result = await runCli([
     "--mode", mode, "--punct", punct, "--chapters", chapters,

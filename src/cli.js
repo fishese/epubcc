@@ -172,9 +172,10 @@ function pct(current, total) {
   return Math.round((current / total) * 100);
 }
 
-async function collectEntries(inputPaths, recursive) {
+async function collectEntries(inputPaths, recursive, outDir) {
   const files = [];
   const rootDirs = [];
+  const excluded = outDir && canonicalPath(outDir);
 
   for (const rawInput of inputPaths) {
     const resolved = path.resolve(rawInput);
@@ -195,7 +196,7 @@ async function collectEntries(inputPaths, recursive) {
         for (const entry of entries) {
           const full = path.join(current, entry.name);
           if (entry.isDirectory()) {
-            if (recursive) stack.push(full);
+            if (recursive && (!excluded || canonicalPath(full) !== excluded)) stack.push(full);
           } else if (entry.isFile() && SUPPORTED_RE.test(entry.name)) {
             files.push({ filePath: full, rootDir: resolved, isFromDir: true });
           }
@@ -428,7 +429,7 @@ export async function runCli(argv, io = {}) {
     return { exitCode: opts.help ? 0 : 1, converted: 0, skipped: 0, errors: 0, renamedDirs: 0 };
   }
 
-  const { files, rootDirs } = await collectEntries(opts.inputs, opts.recursive);
+  const { files, rootDirs } = await collectEntries(opts.inputs, opts.recursive, opts.outDir);
   if (files.length === 0) {
     log("找不到任何 TXT 或 EPUB 檔案。");
     return { exitCode: 0, converted: 0, skipped: 0, errors: 0, renamedDirs: 0 };

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -6,6 +7,8 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7")]
 
 class Epubcc : Form {
     readonly ListBox inputs = new ListBox { HorizontalScrollbar = true, SelectionMode = SelectionMode.MultiExtended };
@@ -40,6 +43,10 @@ class Epubcc : Form {
     }
 
     public Epubcc() {
+        SuspendLayout();
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScroll = true;
         Text = "epubcc  ·  繁字批量";
         Font = new Font("Microsoft JhengHei UI", 10);
         StartPosition = FormStartPosition.CenterScreen;
@@ -58,11 +65,14 @@ class Epubcc : Form {
         Place(new Button { Text = "移除選取" }, 268, 14, 100, 34).Click += delegate {
             while (inputs.SelectedIndex >= 0) inputs.Items.RemoveAt(inputs.SelectedIndex);
         };
-        Place(new Label { Text = "也可拖入 TXT、EPUB 或資料夾", TextAlign = ContentAlignment.MiddleRight }, 370, 14, 322, 34);
+        Place(new Button { Text = "清空清單" }, 376, 14, 100, 34).Click += delegate { inputs.Items.Clear(); };
+        Place(new Label { Text = "可拖入檔案或資料夾", TextAlign = ContentAlignment.MiddleRight }, 484, 14, 208, 34);
         Place(inputs, 16, 58, 676, 139);
         DragEnter += (s, e) => e.Effect = !busy && e.Data.GetDataPresent(DataFormats.FileDrop)
             ? DragDropEffects.Copy : DragDropEffects.None;
-        DragDrop += (s, e) => AddFiles((string[])e.Data.GetData(DataFormats.FileDrop));
+        DragDrop += (s, e) => {
+            if (!busy) AddFiles((string[])e.Data.GetData(DataFormats.FileDrop), true);
+        };
 
         Place(new Label { Text = "繁體模式" }, 16, 212, 200, 23);
         Place(new Label { Text = "標點與排版" }, 302, 212, 170, 23);
@@ -78,7 +88,7 @@ class Epubcc : Form {
         };
         destination.Text = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         Place(destination, 142, 313, 550, 29);
-        Place(new Label { Text = "每次建立新資料夾，保留原檔。包含子資料夾，略過已由 epubcc 轉換的 EPUB。" }, 16, 351, 676, 26);
+        Place(new Label { Text = "結果存入選定位置的 epubcc 資料夾。保留原檔，同名檔案會加上序號。" }, 16, 351, 676, 26);
         Place(start, 16, 383, 128, 36).Click += async delegate { await ConvertFiles(); };
         AcceptButton = start;
         Place(open, 154, 383, 164, 36).Click += delegate {
@@ -87,13 +97,51 @@ class Epubcc : Form {
         Place(log, 16, 430, 676, 144);
         log.Text = "檔案只在本機處理。中文分詞仍可能誤判。";
         FormClosing += (s, e) => { if (busy) e.Cancel = true; };
+        ResumeLayout(true);
     }
 
-    void AddFiles(string[] paths) {
-        foreach (var p in paths) {
-            var ext = Path.GetExtension(p).ToLowerInvariant();
-            if ((Directory.Exists(p) || ext == ".txt" || ext == ".epub") && !inputs.Items.Contains(p))
-                inputs.Items.Add(p);
+    DialogResult AskDrop(int count) {
+        using (var dialog = new Form()) {
+            dialog.SuspendLayout();
+            dialog.AutoScaleDimensions = new SizeF(96, 96);
+            dialog.AutoScaleMode = AutoScaleMode.Dpi;
+            dialog.Text = "更新轉換清單";
+            dialog.Font = Font;
+            dialog.StartPosition = FormStartPosition.CenterParent;
+            dialog.FormBorderStyle = FormBorderStyle.FixedDialog;
+            dialog.ShowInTaskbar = dialog.MinimizeBox = dialog.MaximizeBox = false;
+            dialog.ClientSize = new Size(416, 142);
+            dialog.Controls.Add(new Label {
+                Text = String.Format("清單已有 {0} 項。要如何加入拖入的 {1} 項？\r\n取代清單只會移除清單項目，不會刪除檔案。", inputs.Items.Count, count),
+                Bounds = new Rectangle(18, 16, 380, 62)
+            });
+            var append = new Button { Text = "加入清單", DialogResult = DialogResult.Yes, Bounds = new Rectangle(18, 88, 120, 36) };
+            var replace = new Button { Text = "取代清單", DialogResult = DialogResult.No, Bounds = new Rectangle(148, 88, 120, 36) };
+            var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, Bounds = new Rectangle(278, 88, 120, 36) };
+            dialog.Controls.AddRange(new Control[] { append, replace, cancel });
+            dialog.AcceptButton = append;
+            dialog.CancelButton = cancel;
+            dialog.ResumeLayout(true);
+            return dialog.ShowDialog(this);
+        }
+    }
+
+    void AddFiles(string[] paths, bool dropped = false) {
+        var incoming = paths.Where(p => Directory.Exists(p) || (File.Exists(p) &&
+            (p.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".epub", StringComparison.OrdinalIgnoreCase))))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (incoming.Length == 0) return;
+        if (dropped && inputs.Items.Count > 0) {
+            var choice = AskDrop(incoming.Length);
+            if (choice == DialogResult.No) inputs.Items.Clear();
+            else if (choice != DialogResult.Yes) return;
+        }
+        var known = new HashSet<string>(inputs.Items.Cast<string>(), StringComparer.OrdinalIgnoreCase);
+        inputs.BeginUpdate();
+        try {
+            foreach (var p in incoming) if (known.Add(p)) inputs.Items.Add(p);
+        } finally {
+            inputs.EndUpdate();
         }
     }
 

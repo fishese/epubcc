@@ -777,7 +777,7 @@ test("older EPUB markers still require force and confirmation with contextual co
   assert.equal(metadata.match(/epubcc:version/g).length, 1);
 });
 
-test("Windows batches isolate outputs, number collisions and skip marked EPUBs", async t => {
+test("Windows batches reuse epubcc, number collisions and skip previous results", async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "epubcc-gui-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const files = ["叛乱发生.txt", "叛亂發生.txt"].map(name => path.join(root, name));
@@ -788,9 +788,16 @@ test("Windows batches isolate outputs, number collisions and skip marked EPUBs",
   assert.deepEqual((await fs.readdir(first.output)).sort(), ["叛亂發生 (2).epub", "叛亂發生.epub"]);
   const marked = path.join(first.output, "叛亂發生.epub");
   const second = await convertBatch(["t", "horizontal", "auto", "off", "off", root, files[0], marked].join("\n"), () => {});
-  assert.notEqual(second.output, first.output);
+  assert.equal(first.output, path.join(root, "epubcc"));
+  assert.equal(second.output, first.output);
   assert.equal(second.skipped, 1);
-  assert.deepEqual(await fs.readdir(second.output), ["叛乱发生.epub"]);
+  await fs.access(path.join(second.output, "叛乱发生.epub"));
+  const before = await fs.readFile(marked);
+  const third = await convertBatch([...request.slice(0, 6), root].join("\n"), () => {});
+  assert.equal(third.converted, 2);
+  assert.equal(third.skipped, 0);
+  assert.deepEqual(await fs.readFile(marked), before);
+  await fs.access(path.join(first.output, "叛亂發生 (4).epub"));
   assert.equal(await fs.readFile(files[0], "utf8"), "第一章 叛乱发生\n我家什么都有");
 });
 

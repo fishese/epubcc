@@ -27,13 +27,15 @@ The browser, Windows app and CLI keep the original filename by default, with an 
 
 ## Windows desktop (Windows 10 and 11, x64)
 
-[Windows download and instructions](https://fishese.github.io/epubcc/windows/) · [Download portable ZIP](https://github.com/fishese/epubcc/releases/download/v1.2.0/epubcc-win-x64.zip)
+[Windows download and instructions](https://fishese.github.io/epubcc/windows/) · [Download portable ZIP](https://github.com/fishese/epubcc/releases/download/v1.2.1/epubcc-win-x64.zip)
 
-Extract **epubcc-win-x64.zip** to a folder and double-click **epubcc.exe**. Keep the `runtime` folder next to the executable. The app includes Node.js 24 with ICU and checks a Chinese phrase before each batch when segmentation is on. No browser, Node installation or network connection is needed to convert books.
+Extract **epubcc-win-x64.zip** to a folder and double-click **epubcc.exe**. Keep `epubcc.exe.config` and the `runtime` folder next to the executable. The app includes Node.js 24 with ICU and checks a Chinese phrase before each batch when segmentation is on. No browser, Node installation or network connection is needed to convert books.
 
-1. Drag in TXT files, EPUB files or folders. Folders include all subfolders.
+1. Drag in TXT files, EPUB files or folders. When the list already has items, choose **加入清單** (add), **取代清單** (replace) or **取消** (cancel). **清空清單** clears the queue without deleting any files.
 2. Choose the conversion mode, punctuation, chapter detection and output location.
-3. Click **開始轉換**, then **開啟輸出資料夾**. Each batch gets its own folder. Duplicate output names receive a number.
+3. Click **開始轉換**, then **開啟輸出資料夾**. Each batch goes into the same `epubcc` subfolder under the selected location. Existing results are preserved and duplicate names receive a number. Recursive scans skip this output subfolder.
+
+For sharp text at different monitor scales, keep the bundled configuration file with the executable. Per-monitor V2 scaling requires Windows 10 version 1703 or later and .NET Framework 4.7 or later.
 
 The desktop app leaves originals alone, processes unmarked EPUBs without a separate prompt and skips marked EPUBs. It does not use a personal ad library. Use the CLI for ad scanning or forced reconversion.
 
@@ -55,7 +57,7 @@ UTF-8, UTF-16 (LE/BE), and UTF-32 (LE/BE), with or without a byte-order mark. GB
 
 ## Local CLI (recursive folder conversion)
 
-[Download Windows CLI (x64)](https://github.com/fishese/epubcc/releases/download/v1.2.0/epubcc-cli-win-x64.zip) · [PowerShell and CMD examples](https://fishese.github.io/epubcc/windows/#cli)
+[Download Windows CLI (x64)](https://github.com/fishese/epubcc/releases/download/v1.2.1/epubcc-cli-win-x64.zip) · [PowerShell and CMD examples](https://fishese.github.io/epubcc/windows/#cli)
 
 Extract the entire ZIP and open a terminal beside `epubcc.cmd`. The portable CLI includes its own runtime. Use `.\epubcc.cmd --help` to see the options. Build it from source with `npm run build:windows -- --cli`.
 

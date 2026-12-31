@@ -66,9 +66,11 @@ if (cli) {
   execFileSync(compiler, [
     "/nologo", "/target:winexe", "/platform:x64", "/codepage:65001", "/optimize+",
     "/reference:System.Windows.Forms.dll", "/reference:System.Drawing.dll",
+    "/win32manifest:" + path.resolve("windows/epubcc.manifest"),
     "/out:" + path.resolve(out, "epubcc.exe"), path.resolve("windows/Epubcc.cs"),
   ], { stdio: "inherit" });
   zip.file("epubcc.exe", await fs.readFile(out + "/epubcc.exe"));
+  await include("epubcc.exe.config", await fs.readFile("windows/app.config"));
 }
 await fs.writeFile(out + ".zip", await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }));
 console.log(out + ".zip");
