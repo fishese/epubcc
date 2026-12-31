@@ -126,7 +126,7 @@ button[disabled] { opacity: 0.4; cursor: not-allowed; }
   gap: 0.5rem;
   flex-wrap: wrap;
 }
-.panel-actions { display: flex; gap: 0.45rem; }
+.panel-actions { display: flex; flex-wrap: wrap; gap: 0.45rem; }
 
 .queue-list {
   list-style: none;
@@ -157,38 +157,38 @@ button[disabled] { opacity: 0.4; cursor: not-allowed; }
 }
 .queue-remove:hover { color: #8a2b2b; }
 
-.ads-list {
+.match-list {
   list-style: none;
   margin: 0.4rem 0 0.75rem;
   padding: 0;
   max-height: 18rem;
   overflow-y: auto;
 }
-.ad-item {
+.match-item {
   padding: 0.45rem 0;
   border-top: 1px solid #ece4d8;
 }
-.ad-item:first-child { border-top: 0; }
-.ad-label {
+.match-item:first-child { border-top: 0; }
+.match-label {
   display: flex;
   align-items: flex-start;
   gap: 0.5rem;
   margin: 0;
   cursor: pointer;
 }
-.ad-label input { margin-top: 0.25rem; flex: 0 0 auto; }
-.ad-body { min-width: 0; flex: 1; }
-.ad-text { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.88rem; word-break: break-all; }
-.ad-meta { display: block; color: #6b6359; font-size: 0.82rem; margin-top: 0.15rem; }
-.ad-snippet { display: block; color: #5c554c; font-size: 0.82rem; margin-top: 0.15rem; word-break: break-all; }
-#ads-review-details { margin: 0.5rem 0 0.75rem; }
-#ads-review-details summary { cursor: pointer; color: #4d463e; font-size: 0.92rem; }
-.custom-ad-row {
+.match-label input { margin-top: 0.25rem; flex: 0 0 auto; }
+.match-body { min-width: 0; flex: 1; }
+.match-text { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.88rem; word-break: break-all; }
+.match-meta { display: block; color: #6b6359; font-size: 0.82rem; margin-top: 0.15rem; }
+.match-snippet { display: block; color: #5c554c; font-size: 0.82rem; margin-top: 0.15rem; word-break: break-all; }
+#review-matches { margin: 0.5rem 0 0.75rem; }
+#review-matches summary { cursor: pointer; color: #4d463e; font-size: 0.92rem; }
+.custom-phrase-row {
   display: flex;
   gap: 0.5rem;
   margin-top: 0.65rem;
 }
-.custom-ad-row input {
+.custom-phrase-row input {
   flex: 1;
   min-width: 0;
   padding: 0.35rem 0.55rem;

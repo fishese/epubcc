@@ -73,28 +73,28 @@
 
       <div class="actions">
         <button id="go" type="button" disabled>轉換</button>
-        <button id="scan-ads" type="button" class="btn-secondary" disabled>掃描重複廣告（TXT）</button>
+        <button id="scan-repeats" aria-controls="scan-results" type="button" class="btn-secondary" disabled>掃描重複廣告（TXT）</button>
       </div>
 
-      <section id="ads-panel" class="panel" hidden>
+      <section id="scan-results" class="panel" hidden>
         <div class="panel-header">
-          <strong>重複廣告／浮水印清單</strong>
+          <strong id="scan-heading">重複廣告／浮水印清單</strong>
           <div class="panel-actions">
-            <button id="select-high-ads" type="button" class="btn-secondary btn-sm" hidden>全選高機率項目</button>
-            <button id="save-ads-to-library" type="button" class="btn-secondary btn-sm">存入常用字詞庫</button>
-            <button id="clear-ads" type="button" class="btn-secondary btn-sm">全部取消</button>
+            <button id="select-likely" type="button" class="btn-secondary btn-sm" hidden>全選高機率項目</button>
+            <button id="save-to-library" type="button" class="btn-secondary btn-sm">存入常用字詞庫</button>
+            <button id="clear-selection" type="button" class="btn-secondary btn-sm">全部取消</button>
           </div>
         </div>
         <p class="note small">不會自動移除任何內容，只會移除你勾選的項目。</p>
-        <p id="ads-empty" class="note small" hidden>未偵測到重複廣告或網址浮水印。</p>
-        <ul id="ads-high-list" class="ads-list"></ul>
-        <details id="ads-review-details" hidden>
-          <summary id="ads-review-summary">其他重複片段（請先確認非正文）</summary>
-          <ul id="ads-review-list" class="ads-list"></ul>
+        <p id="scan-empty" class="note small" hidden>未偵測到重複廣告或網址浮水印。</p>
+        <ul id="likely-matches" class="match-list"></ul>
+        <details id="review-matches" hidden>
+          <summary id="review-summary">其他重複片段（請先確認非正文）</summary>
+          <ul id="review-list" class="match-list"></ul>
         </details>
-        <div class="custom-ad-row">
-          <input id="custom-ad" type="text" placeholder="手動新增要移除的字詞（例如：站名 www.site.com）" />
-          <button id="add-custom-ad" type="button" class="btn-secondary btn-sm">加入</button>
+        <div class="custom-phrase-row">
+          <input id="custom-phrase" type="text" placeholder="手動新增要移除的字詞（例如：站名 www.site.com）" />
+          <button id="add-custom-phrase" type="button" class="btn-secondary btn-sm">加入</button>
         </div>
       </section>
 
@@ -105,7 +105,7 @@
           <input id="use-library" type="checkbox" checked />
           <span>轉換 TXT 時套用這個字詞庫</span>
         </label>
-        <textarea id="ads-library-input" rows="4" placeholder="站名 www.site.com&#10;◇本文由精校書網收集整理製作◇"></textarea>
+        <textarea id="library-input" rows="4" placeholder="站名 www.site.com&#10;◇本文由精校書網收集整理製作◇"></textarea>
       </details>
 
       <p id="status" class="status" hidden aria-live="polite"></p>

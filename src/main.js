@@ -22,21 +22,22 @@ const queueTitle = document.querySelector("#queue-title");
 const queueList = document.querySelector("#queue-list");
 const clearQueueBtn = document.querySelector("#clear-queue");
 const goBtn = document.querySelector("#go");
-const scanAdsBtn = document.querySelector("#scan-ads");
-const adsPanel = document.querySelector("#ads-panel");
-const adsEmpty = document.querySelector("#ads-empty");
-const adsHighList = document.querySelector("#ads-high-list");
-const adsReviewDetails = document.querySelector("#ads-review-details");
-const adsReviewSummary = document.querySelector("#ads-review-summary");
-const adsReviewList = document.querySelector("#ads-review-list");
-const selectHighAdsBtn = document.querySelector("#select-high-ads");
-const saveAdsToLibraryBtn = document.querySelector("#save-ads-to-library");
-const clearAdsBtn = document.querySelector("#clear-ads");
-const customAdInput = document.querySelector("#custom-ad");
-const addCustomAdBtn = document.querySelector("#add-custom-ad");
+const scanAdsBtn = document.querySelector("#scan-repeats");
+const adsPanel = document.querySelector("#scan-results");
+const scanHeading = document.querySelector("#scan-heading");
+const adsEmpty = document.querySelector("#scan-empty");
+const adsHighList = document.querySelector("#likely-matches");
+const adsReviewDetails = document.querySelector("#review-matches");
+const adsReviewSummary = document.querySelector("#review-summary");
+const adsReviewList = document.querySelector("#review-list");
+const selectHighAdsBtn = document.querySelector("#select-likely");
+const saveAdsToLibraryBtn = document.querySelector("#save-to-library");
+const clearAdsBtn = document.querySelector("#clear-selection");
+const customAdInput = document.querySelector("#custom-phrase");
+const addCustomAdBtn = document.querySelector("#add-custom-phrase");
 const librarySummary = document.querySelector("#library-summary");
 const useLibraryCheckbox = document.querySelector("#use-library");
-const adsLibraryInput = document.querySelector("#ads-library-input");
+const adsLibraryInput = document.querySelector("#library-input");
 const statusEl = document.querySelector("#status");
 const resultList = document.querySelector("#list");
 const zipButton = document.querySelector("#zip");
@@ -246,6 +247,7 @@ function renderQueue() {
       adsPanel.hidden = true;
       detectedAds = [];
       selectedAds.clear();
+      setStatus("");
       renderQueue();
     });
 
@@ -422,6 +424,7 @@ function renderAdsPanel() {
   const high = detectedAds.filter((c) => c.confidence === "high");
   const review = detectedAds.filter((c) => c.confidence !== "high");
 
+  scanHeading.textContent = `重複廣告／浮水印清單（${detectedAds.length} 項）`;
   adsPanel.hidden = false;
   adsEmpty.hidden = detectedAds.length > 0;
   selectHighAdsBtn.hidden = high.length === 0;
@@ -430,10 +433,10 @@ function renderAdsPanel() {
     container.replaceChildren();
     for (const item of items) {
       const li = document.createElement("li");
-      li.className = "ad-item";
+      li.className = "match-item";
 
       const label = document.createElement("label");
-      label.className = "ad-label";
+      label.className = "match-label";
 
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
@@ -444,14 +447,14 @@ function renderAdsPanel() {
       });
 
       const body = document.createElement("span");
-      body.className = "ad-body";
+      body.className = "match-body";
 
       const textEl = document.createElement("span");
-      textEl.className = "ad-text";
+      textEl.className = "match-text";
       textEl.textContent = item.text;
 
       const metaEl = document.createElement("span");
-      metaEl.className = "ad-meta";
+      metaEl.className = "match-meta";
       const scopeLabel = item.fileCount > 1 ? `跨 ${item.fileCount} 個檔案 · 共 ${item.totalCount} 次` : `單檔 ${item.totalCount} 次`;
       const kindLabel = item.kind === "custom" ? "自訂移除" : item.kind === "line" ? "整行" : "行內片段";
       metaEl.textContent = item.kind === "custom" ? kindLabel : `${scopeLabel}（${kindLabel}）`;
@@ -459,7 +462,7 @@ function renderAdsPanel() {
       body.append(textEl, metaEl);
       if (item.snippet && item.snippet !== item.text) {
         const snippetEl = document.createElement("span");
-        snippetEl.className = "ad-snippet";
+        snippetEl.className = "match-snippet";
         snippetEl.textContent = `上下文：${item.snippet}`;
         body.append(snippetEl);
       }
@@ -505,6 +508,7 @@ scanAdsBtn.addEventListener("click", async () => {
       candidates = scanBatchAds(decoded);
     }
     detectedAds = candidates;
+    adsReviewDetails.open = true;
     selectedAds.clear(); // Never auto-select; require explicit user choice
     renderAdsPanel();
     setStatus(
