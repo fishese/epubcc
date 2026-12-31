@@ -777,6 +777,32 @@ test("older EPUB markers still require force and confirmation with contextual co
   assert.equal(metadata.match(/epubcc:version/g).length, 1);
 });
 
+test("Windows TXT scanning is read-only and applies only confirmed removals", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "epubcc-removal-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const src = path.join(root, "book.txt");
+  const text = "第一章 开始\n【站名 www.site.com】\n【站名 www.site.com】\n保留正文。\n手動移除\n";
+  await fs.writeFile(src, text);
+  const request = ["hk", "horizontal", "auto", "on", "off", root, root].join("\r\n");
+  const scan = () => convertBatch(request, () => {}, { scan: true });
+  const matches = await scan();
+  const match = matches.find(c => c.text.includes("site.com"));
+  assert.ok(match);
+  assert.deepEqual(await fs.readdir(root), ["book.txt"]);
+  const { output } = await convertBatch(request, () => {});
+  const chapter = async name => {
+    const zip = await JSZip.loadAsync(await fs.readFile(path.join(output, name)));
+    return zip.file("OEBPS/c1.xhtml").async("string");
+  };
+  assert.match(await chapter("book.epub"), /site\.com/);
+  await convertBatch(request, () => {}, { removeAds: [match.text, "手動移除"] });
+  const cleaned = await chapter("book (2).epub");
+  assert.doesNotMatch(cleaned, /site\.com|手動移除/);
+  assert.match(cleaned, /保留正文/);
+  assert.deepEqual(await scan(), matches);
+  assert.equal(await fs.readFile(src, "utf8"), text);
+});
+
 test("Windows batches reuse epubcc, number collisions and skip previous results", async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "epubcc-gui-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));

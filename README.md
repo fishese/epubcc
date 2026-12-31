@@ -27,7 +27,7 @@ The browser, Windows app and CLI keep the original filename by default, with an 
 
 ## Windows desktop (Windows 10 and 11, x64)
 
-[Windows download and instructions](https://epubcc.fishese.cc/windows/) · [Download portable ZIP](https://github.com/fishese/epubcc/releases/download/v1.2.1/epubcc-win-x64.zip)
+[Windows download and instructions](https://epubcc.fishese.cc/windows/) · [Download portable ZIP](https://github.com/fishese/epubcc/releases/download/v1.3.0/epubcc-win-x64.zip)
 
 Extract **epubcc-win-x64.zip** to a folder and double-click **epubcc.exe**. Keep `epubcc.exe.config` and the `runtime` folder next to the executable. The app includes Node.js 24 with ICU and checks a Chinese phrase before each batch when segmentation is on. No browser, Node installation or network connection is needed to convert books.
 
@@ -37,7 +37,7 @@ Extract **epubcc-win-x64.zip** to a folder and double-click **epubcc.exe**. Keep
 
 For sharp text at different monitor scales, keep the bundled configuration file with the executable. Per-monitor V2 scaling requires Windows 10 version 1703 or later and .NET Framework 4.7 or later.
 
-The desktop app leaves originals alone, processes unmarked EPUBs without a separate prompt and skips marked EPUBs. It does not use a personal ad library. Use the CLI for ad scanning or forced reconversion.
+The desktop app leaves originals alone, processes unmarked EPUBs without a separate prompt and skips marked EPUBs. Use the CLI for forced reconversion.
 
 To build the portable ZIP on Windows, install official x64 Node.js 24, run `npm ci`, then `npm run build:windows`. The build uses the Windows .NET Framework compiler and fetches the matching Node license once if it is missing. The ZIP is written to `release/epubcc-win-x64.zip`.
 
@@ -53,11 +53,12 @@ UTF-8, UTF-16 (LE/BE), and UTF-32 (LE/BE), with or without a byte-order mark. GB
 ## Opt-in ad / watermark scanning
 
 - **Web UI:** Click **掃描重複廣告（TXT）** to scan queued TXT files for within-file and cross-batch repeated ads/watermarks (such as `站名 www.site.com` or shared site headers). Nothing is removed automatically — only checked items are stripped.
-- **CLI:** Pass `--scan-ads` to interactively select candidates before converting.
+- **Windows:** Click **掃描重複廣告／浮水印（TXT）**. Review the context, check candidates or add phrases manually, then click **套用至本批**. Changing the input list clears the selection. To reuse phrases, click **複製到下方** and **儲存字詞庫到本機**. The library stays in `%LOCALAPPDATA%\epubcc\phrases.txt`. Check **本批次也移除下方字詞** to apply it to a batch.
+- **CLI:** Use `--scan-ads` and enter `1,3-5` for specific candidates or `h` for all high-confidence items. Enter alone adds no new removals. Saved CLI phrases apply automatically unless you use `--no-ads-library`. The CLI library is separate from Windows and browser preferences.
 
 ## Local CLI (recursive folder conversion)
 
-[Download Windows CLI (x64)](https://github.com/fishese/epubcc/releases/download/v1.2.1/epubcc-cli-win-x64.zip) · [PowerShell and CMD examples](https://epubcc.fishese.cc/windows/#cli)
+[Download Windows CLI (x64)](https://github.com/fishese/epubcc/releases/download/v1.3.0/epubcc-cli-win-x64.zip) · [PowerShell and CMD examples](https://epubcc.fishese.cc/windows/#cli)
 
 Extract the entire ZIP and open a terminal beside `epubcc.cmd`. The portable CLI includes its own runtime. Use `.\epubcc.cmd --help` to see the options. Build it from source with `npm run build:windows -- --cli`.
 
@@ -70,6 +71,12 @@ Use a separate output directory to keep results together. The CLI numbers confli
 
 # Convert filenames as well, keeping the original subfolder names
 .\epubcc.cmd "D:\Novels" --convert-filenames --no-convert-dirs -o "D:\Named"
+
+# Review repeated TXT ads and watermarks for this run only
+.\epubcc.cmd ".\原書" --scan-ads --skip-epub --no-ads-library -o ".\去廣告版"
+
+# Reuse a CLI phrase library and save newly confirmed removals
+.\epubcc.cmd ".\原書" --scan-ads --skip-epub --ads-library ".\字詞庫.json" -o ".\去廣告版"
 
 # From the source checkout with Node.js
 node bin/epubcc.js "D:\Novels" --mode hk -o "D:\ConvertedHK"

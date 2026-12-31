@@ -366,7 +366,16 @@ export function parseAdSelection(answer, candidates) {
   return [...chosen];
 }
 
-async function selectAdsInteractive(txtEntries, savedPhrases, io, log, progress) {
+export async function scanTxtPaths(inputs, outDir, log) {
+  const { files } = await collectEntries(inputs, true, outDir);
+  const paths = new Map();
+  for (const file of files) {
+    if (/\.txt$/i.test(file.filePath)) paths.set(canonicalPath(file.filePath), file);
+  }
+  return scanTxtEntries([...paths.values()], createProgressWriter({ log }));
+}
+
+async function scanTxtEntries(txtEntries, progress) {
   const scanner = createAdScanner();
   const total = txtEntries.length;
   for (let i = 0; i < total; i++) {
@@ -379,7 +388,11 @@ async function selectAdsInteractive(txtEntries, savedPhrases, io, log, progress)
   progress.update(`整理掃描結果（共 ${total} 個檔案）…`);
   const allCandidates = scanner.finalize();
   progress.done(`廣告掃描完成（共 ${total} 個 TXT 檔案）。`);
+  return allCandidates;
+}
 
+async function selectAdsInteractive(txtEntries, savedPhrases, io, log, progress) {
+  const allCandidates = await scanTxtEntries(txtEntries, progress);
   const savedSet = new Set(savedPhrases);
   const candidates = allCandidates.filter((c) => !savedSet.has(c.text));
 
@@ -538,7 +551,7 @@ export async function runCli(argv, io = {}) {
       }
     }
 
-    const removeAds = [...new Set([...savedAds, ...newlyConfirmedAds])];
+    const removeAds = [...new Set([...savedAds, ...newlyConfirmedAds, ...(io.removeAds || [])])];
 
     for (let i = 0; i < batch.length; i++) {
       globalIndex++;

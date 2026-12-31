@@ -65,9 +65,9 @@ if (cli) {
   const compiler = path.join(process.env.WINDIR, "Microsoft.NET/Framework64/v4.0.30319/csc.exe");
   execFileSync(compiler, [
     "/nologo", "/target:winexe", "/platform:x64", "/codepage:65001", "/optimize+",
-    "/reference:System.Windows.Forms.dll", "/reference:System.Drawing.dll",
+    "/reference:System.Windows.Forms.dll", "/reference:System.Drawing.dll", "/reference:System.Web.Extensions.dll",
     "/win32manifest:" + path.resolve("windows/epubcc.manifest"),
-    "/out:" + path.resolve(out, "epubcc.exe"), path.resolve("windows/Epubcc.cs"),
+    "/out:" + path.resolve(out, "epubcc.exe"), path.resolve("windows/Epubcc.cs"), path.resolve("windows/RemovalDialog.cs"),
   ], { stdio: "inherit" });
   zip.file("epubcc.exe", await fs.readFile(out + "/epubcc.exe"));
   await include("epubcc.exe.config", await fs.readFile("windows/app.config"));
