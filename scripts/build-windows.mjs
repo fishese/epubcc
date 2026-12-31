@@ -12,7 +12,8 @@ if (convertText("叛乱发生，那只能是这样了。") !== "叛亂發生，�
   throw new Error("Chinese word segmentation unavailable in the selected Node runtime.");
 }
 
-const out = "release/epubcc-win-x64";
+const cli = process.argv.includes("--cli");
+const out = cli ? "release/epubcc-cli-win-x64" : "release/epubcc-win-x64";
 const runtime = out + "/runtime";
 await fs.mkdir(runtime, { recursive: true });
 const zip = new JSZip();
@@ -32,11 +33,11 @@ try {
 }
 const notices = [await fs.readFile(license, "utf8")];
 const bundle = await build({
-  entryPoints: ["windows/main.mjs"], platform: "node", target: "node24",
+  entryPoints: [cli ? "bin/epubcc.js" : "windows/main.mjs"], platform: "node", target: "node24",
   format: "esm", bundle: true, write: false, metafile: true,
   banner: { js: 'import {createRequire} from "node:module"; const require = createRequire(import.meta.url);' },
 });
-await include("runtime/main.mjs", bundle.outputFiles[0].contents);
+await include(cli ? "runtime/cli.mjs" : "runtime/main.mjs", bundle.outputFiles[0].contents);
 const packages = new Set();
 for (const file of Object.keys(bundle.metafile.inputs)) {
   const folder = file.match(/^.*node_modules\/(?:@[^/]+\/)?[^/]+/);
@@ -52,12 +53,22 @@ for (const folder of packages) {
 await include("THIRD-PARTY.txt", notices.join("\n\n"));
 await include("runtime/node.exe", await fs.readFile(process.execPath));
 
-const compiler = path.join(process.env.WINDIR, "Microsoft.NET/Framework64/v4.0.30319/csc.exe");
-execFileSync(compiler, [
-  "/nologo", "/target:winexe", "/platform:x64", "/codepage:65001", "/optimize+",
-  "/reference:System.Windows.Forms.dll", "/reference:System.Drawing.dll",
-  "/out:" + path.resolve(out, "epubcc.exe"), path.resolve("windows/Epubcc.cs"),
-], { stdio: "inherit" });
-zip.file("epubcc.exe", await fs.readFile(out + "/epubcc.exe"));
+if (cli) {
+  await include("epubcc.cmd", [
+    "@echo off",
+    "chcp 65001 >nul",
+    '"%~dp0runtime\\node.exe" "%~dp0runtime\\cli.mjs" %*',
+    "exit /b %errorlevel%",
+    "",
+  ].join("\r\n"));
+} else {
+  const compiler = path.join(process.env.WINDIR, "Microsoft.NET/Framework64/v4.0.30319/csc.exe");
+  execFileSync(compiler, [
+    "/nologo", "/target:winexe", "/platform:x64", "/codepage:65001", "/optimize+",
+    "/reference:System.Windows.Forms.dll", "/reference:System.Drawing.dll",
+    "/out:" + path.resolve(out, "epubcc.exe"), path.resolve("windows/Epubcc.cs"),
+  ], { stdio: "inherit" });
+  zip.file("epubcc.exe", await fs.readFile(out + "/epubcc.exe"));
+}
 await fs.writeFile(out + ".zip", await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }));
 console.log(out + ".zip");

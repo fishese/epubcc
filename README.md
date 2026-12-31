@@ -51,15 +51,19 @@ UTF-8, UTF-16 (LE/BE), and UTF-32 (LE/BE), with or without a byte-order mark. GB
 
 ## Local CLI (recursive folder conversion)
 
+[Download Windows CLI (x64)](https://github.com/fishese/epubcc/releases/download/v1.1.0/epubcc-cli-win-x64.zip) · [PowerShell and CMD examples](https://fishese.github.io/epubcc/windows/#cli)
+
+Extract the entire ZIP and open a terminal beside `epubcc.cmd`. The portable CLI includes its own runtime. Use `.\epubcc.cmd --help` to see the options. Build it from source with `npm run build:windows -- --cli`.
+
+Use a separate output directory to preserve your originals.
+
 ```sh
-# Preview conversion, folder renames, and source deletion without modifying files
-node bin/epubcc.js "D:\Novels" --delete-source --dry-run
+# Preview a recursive conversion, then write to a separate folder
+.\epubcc.cmd "D:\Novels" -o "D:\Converted" --dry-run
+.\epubcc.cmd "D:\Novels" -o "D:\Converted" --mode tw --punct vertical
 
-# Convert recursively in-place, rename subfolders to Traditional Chinese, and delete sources
-node bin/epubcc.js "D:\Novels" --mode hk --punct horizontal --delete-source
-
-# Or on Windows PowerShell / CMD with UTF-8 console output:
-.\epubcc.cmd "D:\Novels" --mode tw --punct vertical --delete-source
+# From the source checkout with Node.js
+node bin/epubcc.js "D:\Novels" --mode hk -o "D:\ConvertedHK"
 ```
 
 - The CLI stamps converted EPUBs with internal OPF metadata (`epubcc:version`). Marked books are automatically skipped on future runs without modifying filenames.
